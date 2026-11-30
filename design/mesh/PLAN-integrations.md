@@ -130,7 +130,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
   sign-in screen. **Accept:** tests: a stand-in whose event makes the app
   panic is named on the next start and removing it works; two unnamed
   start-up crashes bring a safe start; `--safe` starts with all off.
-- [ ] **Task 13: updates, turn off, remove.** "Update available" from the
+- [x] **Task 13: updates, turn off, remove.** "Update available" from the
   pinned release; Update asks again if permissions changed (T4); turn off
   and remove (T5). **Accept:** tests with two echo releases: no update
   without pressing; changed permissions ask again; remove leaves nothing.
@@ -300,6 +300,14 @@ the parity list passes again.
   as does `aflos --safe`. The sign-in screen has an Integrations button:
   the list, with Start (paused), Turn off and Remove. Not tested by a
   real crash (the tests drive the note and the start-up count directly).
+- **Task 13:** an integration installed from GitHub keeps its repository
+  in a `source` file beside it (installing from a zip clears it). A minute
+  after start, and on "Check for updates", Aflos fetches each one's latest
+  release manifest and compares versions (dotted numbers); a newer one
+  shows "Update to vX", applied only when pressed. An update asking for
+  nothing new goes straight in; one asking for more shows the consent card
+  again. Turn off and Remove came with Task 5. Not tested against GitHub
+  (versions, the re-consent rule and the source file are).
 
 ## Changes while planning
 

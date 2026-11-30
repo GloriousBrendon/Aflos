@@ -198,6 +198,64 @@ pub(crate) fn from_zip(path: PathBuf) -> Result<Prepared, String> {
     })
 }
 
+/// The file beside an installed integration naming its GitHub repository.
+pub(crate) const SOURCE: &str = "source";
+
+/// The GitHub repository an installed integration came from, as a link.
+pub(crate) fn source_of(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(SOURCE)).ok()?;
+    let (owner, repo) = text.trim().split_once('/')?;
+    parse_github(&format!("github.com/{owner}/{repo}"))?;
+    Some(format!("https://github.com/{owner}/{repo}"))
+}
+
+/// The manifest of a repository's latest release (to compare versions).
+pub(crate) async fn latest(link: String) -> Result<Manifest, String> {
+    let (owner, repo, _) = parse_github(&link).ok_or("not a GitHub link")?;
+    let client = client()?;
+    let api = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+    let release: GhRelease =
+        serde_json::from_slice(&get(&client, &api).await?).map_err(|e| e.to_string())?;
+    let file = release
+        .assets
+        .iter()
+        .find(|a| a.name == manifest::FILE)
+        .ok_or_else(|| format!("its latest release has no {}", manifest::FILE))?;
+    let text = String::from_utf8(get(&client, &file.browser_download_url).await?)
+        .map_err(|_| "its manifest isn't text")?;
+    Manifest::parse(&text)
+}
+
+/// Whether version `b` is newer than `a` (dotted numbers; a leading `v`
+/// and anything after `-` or `+` are ignored).
+pub(crate) fn is_newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> {
+        let core = v.trim().trim_start_matches('v');
+        let core = core.split(['-', '+']).next().unwrap_or_default();
+        core.split('.').map(|p| p.parse().unwrap_or(0)).collect()
+    };
+    let (a, b) = (parts(a), parts(b));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (
+            a.get(i).copied().unwrap_or(0),
+            b.get(i).copied().unwrap_or(0),
+        );
+        if x != y {
+            return y > x;
+        }
+    }
+    false
+}
+
+/// Whether an update asks for something the installed copy wasn't granted
+/// (spec T4: then the person is asked again).
+pub(crate) fn asks_more(installed: &Manifest, update: &Manifest) -> bool {
+    update
+        .permissions
+        .iter()
+        .any(|p| !installed.permissions.contains(p))
+}
+
 /// The download is what its manifest says it is.
 pub(crate) fn verify(bytes: &[u8], sha256: &str) -> Result<(), String> {
     if sha256_hex(bytes) == sha256.to_ascii_lowercase() {
@@ -242,6 +300,14 @@ pub(crate) fn install(prepared: &Prepared, root: &Path) -> Result<Entry, String>
     std::fs::rename(&staging, &program_dir).map_err(|e| e.to_string())?;
     let text = toml::to_string(m).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(manifest::FILE), text).map_err(|e| e.to_string())?;
+    // Where it came from, to check for its updates; a zip has nowhere.
+    match &prepared.from {
+        Source::GitHub { owner, repo, .. } => {
+            std::fs::write(dir.join(SOURCE), format!("{owner}/{repo}"))
+                .map_err(|e| e.to_string())?;
+        }
+        Source::Zip(_) => drop(std::fs::remove_file(dir.join(SOURCE))),
+    }
     Ok(Entry {
         id: m.id.clone(),
         program: program_dir.join(&here.program),
@@ -427,6 +493,63 @@ mod tests {
         let err = unzip(&evil, &dir.join("out")).unwrap_err();
         assert!(err.contains("outside its folder"), "{err}");
         assert!(!dir.join("escaped").exists() && !dir.parent().unwrap().join("escaped").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(is_newer("1.2.0", "1.10.0"));
+        assert!(is_newer("v1.2", "1.2.1"));
+        assert!(!is_newer("1.2.0", "1.2"));
+        assert!(!is_newer("2.0.0", "1.9.9"));
+        assert!(is_newer("1.0.0-beta", "1.0.1"));
+        assert!(!is_newer("1.0.0", "1.0.0+build"));
+    }
+
+    #[test]
+    fn an_update_asking_for_more_asks_again() {
+        use aflos_integration::Permission::*;
+        let text = manifest_for_here(&"a".repeat(64));
+        let mut old = Manifest::parse(&text).unwrap();
+        old.permissions = vec![Microphone];
+        let mut new = old.clone();
+        assert!(!asks_more(&old, &new), "the same: no question");
+        new.permissions = vec![];
+        assert!(!asks_more(&old, &new), "less: no question");
+        new.permissions = vec![Microphone, Camera];
+        assert!(asks_more(&old, &new), "the camera too: ask");
+    }
+
+    #[test]
+    fn it_remembers_where_it_came_from() {
+        let dir = temp("source");
+        let zip = zip_of(&[
+            (
+                manifest::FILE,
+                manifest_for_here(&"a".repeat(64)).as_bytes(),
+            ),
+            ("bin/echo", b"x"),
+        ]);
+        let mut prepared = Prepared {
+            manifest: Manifest::parse(&manifest_for_here(&"a".repeat(64))).unwrap(),
+            from: Source::GitHub {
+                owner: "ann".into(),
+                repo: "echo".into(),
+                tag: "v1".into(),
+            },
+            zip: Arc::new(zip),
+        };
+        let root = dir.join("integrations");
+        install(&prepared, &root).unwrap();
+        let installed = root.join("org.example.echo");
+        assert_eq!(
+            source_of(&installed).as_deref(),
+            Some("https://github.com/ann/echo")
+        );
+        // Installed again from a zip: no longer tied to the repository.
+        prepared.from = Source::Zip(dir.join("echo.zip"));
+        install(&prepared, &root).unwrap();
+        assert_eq!(source_of(&installed), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

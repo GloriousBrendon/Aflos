@@ -1479,7 +1479,15 @@ fn boot() -> (App, Task<Message>) {
     let fine = Task::perform(tokio::time::sleep(integrations::rescue::STEADY), |()| {
         Message::Integrations(integrations::Act::StartedFine)
     });
-    (app, Task::batch([task, open_window(), check, fine]))
+    // Integrations' updates, once things have settled (spec T4: shown, never applied).
+    let updates = Task::perform(
+        tokio::time::sleep(std::time::Duration::from_secs(60)),
+        |()| Message::Integrations(integrations::Act::CheckUpdates),
+    );
+    (
+        app,
+        Task::batch([task, open_window(), check, fine, updates]),
+    )
 }
 
 /// Starts the app proper: the session, and Matrix in the background when it

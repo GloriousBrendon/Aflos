@@ -101,22 +101,46 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         let version = installed
             .as_ref()
             .map_or_else(|| "bundled".to_string(), |m| format!("v{}", m.version));
-        list = list.push(
-            row![
-                column![
-                    ui::sans(name, 14.0, Weight::Semibold, p.text_bright()),
-                    ui::mono(format!("{} · {version}", entry.id), 11.0, p.text_muted()),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                text(if entry.off { "turned off" } else { "on" })
-                    .size(12)
-                    .color(p.text_muted()),
+        let mut line = row![
+            column![
+                ui::sans(name, 14.0, Weight::Semibold, p.text_bright()),
+                ui::mono(format!("{} · {version}", entry.id), 11.0, p.text_muted()),
             ]
-            .spacing(10)
-            .align_y(iced::Alignment::Center),
-        );
+            .spacing(2)
+            .width(Length::Fill),
+            text(if entry.off { "turned off" } else { "on" })
+                .size(12)
+                .color(p.text_muted()),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        // A newer release: shown, applied only when asked (spec T4).
+        if let Some(newer) = ui_state.updates.get(&entry.id) {
+            line = line.push(
+                button(ui::sans(
+                    format!("Update to v{newer}"),
+                    13.0,
+                    Weight::Normal,
+                    p.accent(),
+                ))
+                .on_press_maybe((!ui_state.busy).then(|| act(Act::Update(entry.id.clone()))))
+                .padding([4, 10])
+                .style(flat_button_style(p)),
+            );
+        }
+        list = list.push(line);
     }
+    list = list.push(
+        button(ui::sans(
+            "Check for updates",
+            12.0,
+            Weight::Normal,
+            p.text_muted(),
+        ))
+        .on_press(act(Act::CheckUpdates))
+        .padding([4, 10])
+        .style(flat_button_style(p)),
+    );
     col = col.push(list);
     if !state.integrations.paused.is_empty() {
         col = col.push(column![ui::section("paused this run", p), paused_list(state)].spacing(6));

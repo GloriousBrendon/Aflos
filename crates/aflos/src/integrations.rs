@@ -494,6 +494,17 @@ pub(crate) enum Act {
     StartedFine,
     /// Close the safe-start notice.
     SafeSeen,
+    /// Look for newer releases of the ones installed from GitHub.
+    CheckUpdates,
+    UpdatesChecked(
+        Vec<(
+            String,
+            Result<aflos_integration::manifest::Manifest, String>,
+        )>,
+    ),
+    /// Fetch and install its newer release (asking again only if it asks
+    /// for more: spec T4).
+    Update(String),
     /// The sign-in screen's Integrations list, open or closed.
     Rescue(bool),
     /// The install box's link changed.
@@ -520,6 +531,8 @@ pub(crate) struct InstallUi {
     pub pending: Option<install::Prepared>,
     /// The last outcome, and whether it's a problem.
     pub note: Option<(String, bool)>,
+    /// Newer releases found, by id: their version.
+    pub updates: HashMap<String, String>,
 }
 
 pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
@@ -554,6 +567,49 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
         }
         Act::StartedFine => rescue::started_fine(&data_dir().join("integrations")),
         Act::SafeSeen => all.safe = false,
+        Act::CheckUpdates => {
+            let sources: Vec<(String, String)> = all
+                .entries
+                .iter()
+                .filter_map(|e| Some((e.id.clone(), install::source_of(&dir(&e.id))?)))
+                .collect();
+            if sources.is_empty() {
+                return Task::none();
+            }
+            let check = async move {
+                let checks = sources
+                    .into_iter()
+                    .map(|(id, link)| async move { (id, install::latest(link).await) });
+                iced::futures::future::join_all(checks).await
+            };
+            return Task::perform(check, |found| {
+                Message::Integrations(Act::UpdatesChecked(found))
+            });
+        }
+        Act::UpdatesChecked(found) => {
+            for (id, latest) in found {
+                let installed = installed_manifest(&id);
+                match (latest, installed) {
+                    (Ok(latest), Some(installed))
+                        if install::is_newer(&installed.version, &latest.version) =>
+                    {
+                        all.install.updates.insert(id, latest.version);
+                    }
+                    (Ok(_), _) => drop(all.install.updates.remove(&id)),
+                    // Offline, or GitHub said no: try again next time.
+                    (Err(why), _) => tracing::info!("checking {id} for updates: {why}"),
+                }
+            }
+        }
+        Act::Update(id) => {
+            let Some(link) = install::source_of(&dir(&id)) else {
+                return Task::none();
+            };
+            (all.install.busy, all.install.note, all.install.pending) = (true, None, None);
+            return Task::perform(install::from_github(link), |r| {
+                Message::Integrations(Act::InstallPrepared(r))
+            });
+        }
         Act::Rescue(open) => all.rescue_open = open,
         Act::InstallLink(link) => all.install.link = link,
         Act::InstallFromLink => {
@@ -589,6 +645,14 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
         Act::InstallPrepared(result) => {
             all.install.busy = false;
             match result {
+                // An update asking for nothing new goes straight in (T4).
+                Ok(prepared)
+                    if installed_manifest(&prepared.manifest.id)
+                        .is_some_and(|old| !install::asks_more(&old, &prepared.manifest)) =>
+                {
+                    all.install.pending = Some(prepared);
+                    return self::act(state, Act::InstallConfirm);
+                }
                 Ok(prepared) => all.install.pending = Some(prepared),
                 Err(why) => all.install.note = Some((format!("Couldn't install it: {why}"), true)),
             }
@@ -611,6 +675,7 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
             all.install.busy = false;
             match result {
                 Ok(entry) => {
+                    all.install.updates.remove(&entry.id);
                     let name = entry.id.clone();
                     all.add(entry);
                     all.install.link.clear();
