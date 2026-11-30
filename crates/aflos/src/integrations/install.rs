@@ -413,6 +413,13 @@ fn unzip(bytes: &[u8], dest: &Path) -> Result<(), String> {
             return Err("the zip unpacks to more than it should".into());
         }
         std::fs::write(&out, data).map_err(|e| e.to_string())?;
+        // Programs keep their runnable bit from the zip (and nothing more:
+        // no setuid, no world-writable).
+        #[cfg(unix)]
+        if file.unix_mode().is_some_and(|m| m & 0o111 != 0) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755));
+        }
     }
     Ok(())
 }
@@ -653,6 +660,30 @@ mod tests {
                 .unwrap_err()
                 .contains("signature doesn't match")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runnable_files_stay_runnable_and_nothing_more() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let run = zip::write::SimpleFileOptions::default().unix_permissions(0o4777);
+        out.start_file("bin/helper", run).unwrap();
+        out.write_all(b"x").unwrap();
+        let plain = zip::write::SimpleFileOptions::default().unix_permissions(0o644);
+        out.start_file("data.txt", plain).unwrap();
+        out.write_all(b"x").unwrap();
+        let bytes = out.finish().unwrap().into_inner();
+        let dir = temp("modes");
+        unzip(&bytes, &dir).unwrap();
+        let mode = |p: &str| std::fs::metadata(dir.join(p)).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(
+            mode("bin/helper"),
+            0o755,
+            "runnable, but not setuid or world-writable"
+        );
+        assert_eq!(mode("data.txt") & 0o111, 0, "not made runnable");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
