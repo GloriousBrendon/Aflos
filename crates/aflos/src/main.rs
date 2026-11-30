@@ -9534,6 +9534,7 @@ fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme:
         ]
         .into()
     };
+    let kind = |pick: fn(&Sound) -> bool| Sound::ALL.into_iter().filter(pick).collect::<Vec<_>>();
     let group = |title: &'static str, list: &[Sound]| list.iter().fold(column![heading(title, p)].spacing(2), |col, &s| col.push(row_of(s)));
     let volume = row![
         text("Volume").size(14).color(p.text_bright()).width(90),
@@ -9553,9 +9554,10 @@ fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme:
             Some(Message::Profile(profile_ui::Msg::Autoplay(!autoplay))),
             p
         ),
-        group("Messages", &Sound::ALL[0..3]),
-        group("Calls", &Sound::ALL[3..7]),
-        group("Voice channels", &Sound::ALL[7..9]),
+        // By kind, not by place in the list, so the list can change.
+        group("Messages", &kind(|s| matches!(s, Sound::Message(_)))),
+        group("Calls", &kind(|s| matches!(s, Sound::Ring(_) | Sound::Ringback))),
+        group("Voice channels", &kind(|s| matches!(s, Sound::VoiceJoin | Sound::VoiceLeave))),
     ]
     .spacing(20)
     .into()
