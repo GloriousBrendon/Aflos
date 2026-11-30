@@ -569,3 +569,41 @@ fn bundled_discord_runs_under_its_wrapper_when_there_is_one() {
     );
     assert_eq!(wrapped.id, DISCORD);
 }
+
+#[test]
+fn what_it_was_not_granted_stays_hidden() {
+    use aflos_integration::{Calls, Permission};
+    let mut all = Integrations::new(vec![]);
+    let id = "test.int.perms".to_string();
+    let mut back = hello("Perms", "pm", "#123123");
+    back.supports.calls = Some(Calls {
+        video: true,
+        screen: true,
+        voice_rooms: true,
+        streams: true,
+    });
+    all.apply(id.clone(), Update::Report(Report::Ready(back)));
+    let network = all.live[&id].network.unwrap();
+    // Not installed through a consent card: everything, as declared.
+    let full = calls::allowed(&all.live[&id]).unwrap();
+    assert!(full.video && full.screen);
+    assert!(all.allows(network, Permission::Notifications));
+    // Granted the microphone only: calls, but no camera or screen.
+    all.live.get_mut(&id).unwrap().granted = vec![Permission::Microphone];
+    let voice = calls::allowed(&all.live[&id]).unwrap();
+    assert!(!voice.video && !voice.screen && voice.voice_rooms);
+    assert!(!all.allows(network, Permission::Notifications));
+    assert!(!all.allows(network, Permission::Files));
+    // No microphone: no calls at all.
+    all.live.get_mut(&id).unwrap().granted = vec![Permission::Camera, Permission::Files];
+    assert_eq!(calls::allowed(&all.live[&id]), None);
+    assert!(all.allows(network, Permission::Files));
+}
+
+#[test]
+fn an_installed_one_gets_what_its_card_listed() {
+    use aflos_integration::Permission;
+    // Nothing installed under this id: a bundled or configured one gets everything.
+    assert_eq!(granted_for("test.int.not-installed").len(), 5);
+    assert!(granted_for("test.int.not-installed").contains(&Permission::Screen));
+}

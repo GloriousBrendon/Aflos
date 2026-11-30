@@ -243,7 +243,10 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                     .is_some_and(|c| c.network == network && c.id == *chat),
                 Screen::Booting => false,
             };
-            let quiet = super::chat(state, network, chat).is_some_and(|c| c.muted || c.archived);
+            let quiet = super::chat(state, network, chat).is_some_and(|c| c.muted || c.archived)
+                || !state
+                    .integrations
+                    .allows(network, aflos_integration::Permission::Notifications);
             if !(state.window_focused && open) && !quiet {
                 sounds::play(
                     sounds::Sound::Message(network),
@@ -432,7 +435,8 @@ pub(crate) fn send_files(
     let sends = session
         .int_actions
         .get(&chat.network)
-        .is_some_and(|a| a.contains(&aflos_integration::Action::SendFiles));
+        .is_some_and(|a| a.contains(&aflos_integration::Action::SendFiles))
+        && all.allows(chat.network, aflos_integration::Permission::Files);
     let dir = all
         .by_network(chat.network)
         .map(|(e, _)| super::dir(&e.id).join("files"));
@@ -515,6 +519,18 @@ pub(crate) fn open(state: &mut App, url: String) {
     let Some((network, _, key)) = parse(&url) else {
         return;
     };
+    if !state
+        .integrations
+        .allows(network, aflos_integration::Permission::Files)
+    {
+        if let Screen::LoggedIn(session) = &mut state.screen {
+            session.status = Some(format!(
+                "{} wasn't allowed files when it was installed.",
+                network.spec().name
+            ));
+        }
+        return;
+    }
     state.integrations.send(
         network,
         Cmd::Fetch {

@@ -312,10 +312,22 @@ pub(crate) fn in_voice(state: &App) -> Option<(Network, &aflos_integration::Voic
 }
 
 /// What its calls can do, when a call can be started now (none going).
-pub(crate) fn can_call(state: &App, network: Network) -> Option<&aflos_integration::Calls> {
+pub(crate) fn can_call(state: &App, network: Network) -> Option<aflos_integration::Calls> {
     let (_, live) = state.integrations.by_network(network)?;
-    let calls = live.hello.as_ref()?.supports.calls.as_ref()?;
-    live.call.is_none().then_some(calls)
+    allowed(live).filter(|_| live.call.is_none())
+}
+
+/// What its calls can do, within what it was granted (spec T3): no
+/// microphone, no calls; camera and screen only if granted.
+pub(crate) fn allowed(live: &Live) -> Option<aflos_integration::Calls> {
+    use aflos_integration::Permission;
+    let calls = live.hello.as_ref()?.supports.calls.clone()?;
+    let may = |p| live.granted.contains(&p);
+    may(Permission::Microphone).then(|| aflos_integration::Calls {
+        video: calls.video && may(Permission::Camera),
+        screen: calls.screen && may(Permission::Screen),
+        ..calls
+    })
 }
 
 /// Whether its bars' video should fill the chat pane.
@@ -349,6 +361,10 @@ pub(crate) fn bars<'a>(
 ) -> Vec<(Element<'a, Message>, bool)> {
     let mut bars = Vec::new();
     for (_, live, network) in state.integrations.ready() {
+        // Without the microphone it has no calls here (spec T3).
+        if allowed(live).is_none() {
+            continue;
+        }
         let big = big(state, network);
         if let Some(call) = &live.call {
             bars.push((call_bar(state, live, network, call, big, p, l), big));
@@ -427,7 +443,7 @@ fn call_bar<'a>(
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
-    let calls = live.hello.as_ref().and_then(|h| h.supports.calls.as_ref());
+    let calls = allowed(live);
     let status = match call.phase {
         Phase::Incoming if call.video => "video call · ringing",
         Phase::Incoming => "calling you",
@@ -461,15 +477,20 @@ fn call_bar<'a>(
             l,
         ));
     } else {
-        row_ = controls(network, (call.muted, call.camera, call.screen), calls, p, l).push(
-            ui::icon_button(
-                ui::Icon::PhoneOff,
-                Some(msg(network, CallAct::End)),
-                true,
-                p,
-                l,
-            ),
-        );
+        row_ = controls(
+            network,
+            (call.muted, call.camera, call.screen),
+            calls.as_ref(),
+            p,
+            l,
+        )
+        .push(ui::icon_button(
+            ui::Icon::PhoneOff,
+            Some(msg(network, CallAct::End)),
+            true,
+            p,
+            l,
+        ));
     }
     let active = call.phase == Phase::Active;
     let mut body = column![
@@ -507,13 +528,13 @@ fn voice_bar<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let v = &live.voice;
-    let calls = live.hello.as_ref().and_then(|h| h.supports.calls.as_ref());
+    let calls = allowed(live);
     let deaf = if v.deafened {
         ui::Icon::HeadphoneOff
     } else {
         ui::Icon::Headphones
     };
-    let controls = controls(network, (v.muted, v.camera, v.screen), calls, p, l)
+    let controls = controls(network, (v.muted, v.camera, v.screen), calls.as_ref(), p, l)
         .push(ui::icon_button(
             deaf,
             Some(msg(network, CallAct::Deafen)),
@@ -647,6 +668,7 @@ pub(crate) fn rooms<'a>(
     rooms: &'a [Room],
     network: Network,
     current: Option<&str>,
+    may_join: bool,
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> iced::widget::Column<'a, Message> {
@@ -676,7 +698,8 @@ pub(crate) fn rooms<'a>(
         if here {
             line = line.push(ui::mono("connected", 10.0, p.success()));
         }
-        let press = (!room.locked && !here).then(|| msg(network, CallAct::Join(room.id.clone())));
+        let press = (may_join && !room.locked && !here)
+            .then(|| msg(network, CallAct::Join(room.id.clone())));
         let line: Element<'a, Message> = match press {
             Some(press) => ui::row_button(line, press, here, p, l).into(),
             None => container(line).padding([6, 10]).into(),
