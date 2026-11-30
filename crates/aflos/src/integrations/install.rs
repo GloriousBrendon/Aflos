@@ -453,6 +453,40 @@ mod tests {
         dir
     }
 
+    /// The guide's Python template (docs/integrations), zipped as its
+    /// build_zip.py does, installs and comes out runnable.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn the_python_template_installs() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            env!("CARGO_MANIFEST_DIR").to_string() + "/../../docs/integrations/template/python/";
+        let read = |f: &str| std::fs::read(root.clone() + f).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        out.start_file(manifest::FILE, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&read(manifest::FILE)).unwrap();
+        out.start_file(
+            "echo.py",
+            zip::write::SimpleFileOptions::default().unix_permissions(0o755),
+        )
+        .unwrap();
+        out.write_all(&read("echo.py")).unwrap();
+        let dir = temp("template");
+        let path = dir.join("echo-linux-x86_64.zip");
+        std::fs::write(&path, out.finish().unwrap().into_inner()).unwrap();
+        let prepared = from_zip(path).unwrap();
+        assert!(!prepared.official);
+        let entry = install(&prepared, &dir.join("integrations")).unwrap();
+        assert!(entry.program.ends_with("echo.py"));
+        let mode = std::fs::metadata(&entry.program)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o111, 0, "runnable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn github_links() {
         let own = |o: &str, r: &str, t: Option<&str>| {

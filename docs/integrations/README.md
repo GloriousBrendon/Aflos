@@ -1,0 +1,211 @@
+# Build an integration
+
+An integration brings another network into Aflos: its chats show up in
+Aflos's Home and rail, and Aflos draws the messages, sign-in, calls and
+settings for it. You write a separate program in any language. Aflos starts
+it and talks to it over stdin and stdout, one JSON object per line. Nothing
+is linked into Aflos, so a broken integration can't take Aflos down with it.
+
+People install yours by pasting your GitHub link (or choosing your zip) in
+Settings → Integrations. Before anything runs, Aflos shows them what it asks
+for.
+
+**Before you start:** build only what the network allows. Many services
+forbid third-party clients on personal accounts (WhatsApp's and Discord's
+terms do, which is why Aflos removed its own). People who install yours take
+that risk, so say plainly in your README which terms apply.
+
+## 1. Start from the template
+
+[`template/python`](template/python) and [`template/rust`](template/rust)
+hold Echo: a rail tile, a sign-in form that asks for a name, and one chat
+that says back what you send. Both pass every check in the test harness.
+Copy one out and rename it:
+
+- **Python** (`echo.py`) needs nothing beyond the standard library. It runs
+  where `python3` is installed.
+- **Rust** (`src/main.rs`) uses the protocol's own types from
+  [`crates/aflos-integration`](../../crates/aflos-integration/src/lib.rs),
+  so the compiler catches a misspelled field. It builds to one file per
+  platform.
+
+## 2. How the conversation goes
+
+Aflos writes **commands** to your stdin. Each has a `cmd` and an `id`:
+
+```json
+{"cmd": "send", "id": 7, "chat": "echo", "text": "hi"}
+```
+
+You write **events** to your stdout. Each has an `event`. Answer every
+command with a `reply` carrying its `id`:
+
+```json
+{"event": "reply", "id": 7, "ok": true}
+{"event": "reply", "id": 8, "ok": false, "error": "No such message."}
+```
+
+You can send anything else (new messages, a call ringing, someone typing)
+whenever it happens. Flush after every line. Log to stderr, never stdout.
+
+Ignore lines and fields you don't understand; Aflos does the same. That way
+either side can be newer.
+
+### The handshake
+
+The first line is always `hello`:
+
+```json
+{"cmd": "hello", "id": 0, "protocol": 1, "aflos": "0.7.0",
+ "data_dir": "…/integrations/org.example.echo/data",
+ "files_dir": "…/integrations/org.example.echo/files",
+ "granted": ["notifications"], "settings": {}}
+```
+
+- `data_dir` is yours to keep sign-ins and caches in. It lasts until the
+  integration is removed.
+- `files_dir` is where you and Aflos hand each other files.
+- `granted` lists the permissions the person said yes to.
+
+Answer with your own `hello`. It sets your rail tile, and it says which
+building blocks you fill in (`supports`). **Aflos shows only what you list.**
+
+```json
+{"event": "hello", "protocol": 1, "name": "Echo",
+ "tile": {"icon_svg": "<svg …>…</svg>", "tag": "ec", "color": "#3fa7d6"},
+ "supports": {"sign_in": ["form"], "actions": ["send", "react"]}}
+```
+
+The tile is your icon at the top of the rail, so it has to meet a few rules:
+
+- `icon_svg` is an SVG drawn in the tile's colour, so use
+  `fill="currentColor"`.
+- `tag` is the two or three letters shown on your chats.
+- `color` is `#rrggbb`.
+
+Answer `ping` with an `ok` reply within 10 s, or Aflos treats you as hung
+and restarts you. On `quit`, finish writing and exit.
+
+## 3. The building blocks
+
+Each block below says what to list in `supports`, which commands you'll
+get, and which events you send. The full list of fields is in
+[`lib.rs`](../../crates/aflos-integration/src/lib.rs), with a comment on
+each.
+
+| Block | List in `supports` | You get | You send |
+|---|---|---|---|
+| Status dot | (always) | | `status`: `signed_out`, `connecting`, `online`, `offline` |
+| Sign-in | `sign_in`: `form`, `code`, `qr`, `web` | `sign_in` (form values), `sign_in_code`, `sign_out` | `sign_in` with a `step`: `form`, `code`, `qr`, `web`, `failed` |
+| Chat list | (always, once online) | | `chats`: every chat in `sections`, sent whole on any change |
+| Messages | | `open` | `messages`: the open chat's latest, oldest first |
+| Sending | `actions`: `send`, `reply` | `send` | the new message in `messages` |
+| Reactions, edits, deleting, forwarding | `react`, `edit`, `delete`, `delete_for_everyone`, `forward` | the matching command | the changed `messages` |
+| Files | `send_files` (and the `files` permission) | `send_file`, `fetch` | `fetched` with the file's path in `files_dir` |
+| Typing | `typing` | `typing` | `typing` |
+| New chats | `search`, `start_chat`, `join_by_link` | those | `contacts`, then `show` for the chat it opened |
+| Archive, delete chat | `archive`, `delete_chat` | those | `chats` |
+| Member list | `members` | `members` | `members` |
+| Notifications | (the `notifications` permission) | | `notify` |
+| Calls | `calls`: `{"video": …, "screen": …}` | `call_start`, `call_accept`, `call_end`, `mute`, `camera`, `screen`, … | `call`, `video` frames (JPEG, base64) |
+| Voice rooms | `calls`: `{"voice_rooms": true, "streams": …}` | `join`, `leave`, `deafen`, `watch` | `voice` |
+| Settings page | `settings`: switches, choices, text | `setting` | |
+
+A few blocks need more than the table says:
+
+- **Where chats show up.** A section with `"home": true` puts its chats in
+  Aflos's Home, beside everyone's direct messages. Other sections each get
+  their own rail tile, for a server or a "Groups" list.
+- **Pictures and files.** These never go in a line. A message's `media` has
+  a `key`. When Aflos wants the file it sends `fetch`, and you write it into
+  `files_dir` and answer `fetched`.
+- **Video tracks.** Name a voice room member's camera after their id, and
+  their screen share `<id>:screen`. Aflos then labels those tiles with the
+  person's name.
+
+## 4. Permissions
+
+Ask for what you use, in your manifest's `permissions`:
+`microphone`, `camera`, `screen`, `notifications`, `files`. The person sees
+the list before installing. Aflos hides the blocks you weren't granted. An
+update that asks for more is shown again before it installs.
+
+## 5. Test it
+
+Run the harness against your program, as Aflos would run it:
+
+```sh
+aflos-integration-test python3 echo.py
+aflos-integration-test ./target/release/echo
+```
+
+Download `aflos-integration-test-*` from any Aflos release (Linux and
+Windows). Or build it from this repository:
+`cargo build --release -p aflos-integration --features host --bin aflos-integration-test`.
+
+It runs these checks, and exits 1 if one fails:
+
+- the handshake, and that your tile meets the rules;
+- ping;
+- sign-in, for a form (QR and web sign-in need a person, so those are
+  skipped);
+- your chat list;
+- sending, and reacting;
+- your settings;
+- quitting when asked.
+
+## 6. Package and publish
+
+Your program goes in a zip, one per platform, with `aflos-integration.toml`
+at the zip's root:
+
+```toml
+id = "org.example.echo"        # reverse-DNS, yours, never changes
+name = "Echo"
+version = "0.1.0"
+publisher = "Your name"
+protocol = 1
+permissions = ["notifications"]
+
+[platforms.linux-x86_64]
+asset = "echo-linux-x86_64.zip"
+sha256 = "…"                   # the zip's SHA-256
+program = "echo"               # inside the zip; marked runnable
+
+[platforms.windows-x86_64]
+asset = "echo-windows-x86_64.zip"
+sha256 = "…"
+program = "echo.exe"
+```
+
+The platform names are `linux-x86_64`, `linux-aarch64`, `windows-x86_64`
+and so on. On Unix, mark the program runnable in the zip;
+[`template/python/build_zip.py`](template/python/build_zip.py) shows how.
+
+There are two ways to hand it out:
+
+- **As a zip.** Anyone can install the zip itself with Settings →
+  Integrations → Choose a zip. The `sha256` inside a zip can't be its own,
+  so there it isn't checked.
+- **On GitHub.** Make a release and attach each platform's zip, plus a copy
+  of `aflos-integration.toml` with each zip's real `sha256`. People paste
+  `https://github.com/you/your-integration`. Aflos takes the latest release,
+  checks the zip against its checksum, and offers updates when you publish a
+  newer `version`.
+
+## When things go wrong
+
+- **If yours exits**, Aflos restarts it a few times. After that it shows
+  the error on its tile.
+- **If yours makes Aflos itself close**, the next start names it and offers
+  to turn it off or remove it.
+- **From the sign-in screen**, people can remove integrations under
+  Integrations.
+- **`aflos --safe`** starts with every integration paused.
+
+## Official integrations
+
+Integrations Aflos makes and supports are signed by Aflos and marked
+**Official** when installed. Aflos makes them only on networks' own
+sanctioned APIs. Anything else is yours, and shows a warning that it wasn't
+checked by Aflos.

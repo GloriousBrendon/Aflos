@@ -1,0 +1,18 @@
+# Inside your zip, beside the program. In a GitHub release, a copy sits
+# beside the zips with each zip's real sha256. Use your own reverse-DNS id.
+id = "org.example.echo"
+name = "Echo"
+version = "0.1.0"
+publisher = "Your name"
+protocol = 1
+permissions = []
+
+[platforms.linux-x86_64]
+asset = "echo-linux-x86_64.zip"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+program = "echo"
+
+[platforms.windows-x86_64]
+asset = "echo-windows-x86_64.zip"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+program = "echo.exe"

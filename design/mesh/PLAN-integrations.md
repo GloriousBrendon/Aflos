@@ -154,7 +154,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
   say they were removed because using personal WhatsApp and Discord
   accounts this way is against their terms (M3). **Accept:** `grep`
   finds no WhatsApp or Discord code; CI and a release dry run pass.
-- [ ] **Task 17: Build an integration.** The guide (`docs/integrations/`),
+- [x] **Task 17: Build an integration.** The guide (`docs/integrations/`),
   the template repository (echo in Rust and in Python), the harness as a
   release download. **Accept:** following the guide from scratch, the
   Python echo installs and passes the harness.
@@ -339,7 +339,14 @@ the parity list passes again.
   `installer/opus-static.cmake` went (only the helpers used it). The
   notice (M1) shows once when 0.6 left a `whatsapp` or `discord` folder
   and nothing is installed; their folders aren't touched. The required CI
-  checks for the removed folders were dropped from main's ruleset.
+  checks for the removed folders have to come out of main's ruleset.
+- **Task 17:** the template lives in this repository
+  (`docs/integrations/template/`), not a repository of its own: one place
+  to keep in step with the protocol. Python's echo is standard library
+  only; Rust's is Aflos's echo without its test modes, depending on
+  `aflos-integration` from GitHub. Both pass every harness check, and a
+  test installs the Python one through the real installer. Releases carry
+  `aflos-integration-test-linux-x86_64` and `…-windows-x86_64.exe`.
 
 ## Changes while planning
 
