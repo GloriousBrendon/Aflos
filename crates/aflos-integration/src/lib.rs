@@ -853,6 +853,7 @@ impl Event {
 }
 
 pub mod manifest;
+pub mod signing;
 
 #[cfg(feature = "host")]
 pub mod harness;
