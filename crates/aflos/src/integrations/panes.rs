@@ -81,7 +81,7 @@ pub(crate) fn section_pane<'a>(
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
-    let footer = user_panel(session, None, p, l);
+    let footer = user_panel(session, super::calls::in_voice(state), p, l);
     let live = state.integrations.by_network(network).map(|(_, live)| live);
     let found = live.and_then(|live| live.chats.sections.iter().find(|s| s.id == section));
     let name = found.map_or("", |s| s.name.as_str());
@@ -275,4 +275,77 @@ pub(crate) fn chat_actions<'a>(
         ));
     }
     actions
+}
+
+/// A section's member list beside its chats: groups and people, each
+/// person a press away from a chat with them.
+pub(crate) fn members<'a>(
+    session: &'a Session,
+    state: &'a App,
+    network: Network,
+    section: &str,
+    p: &'a theme::Palette,
+    l: &theme::Layout,
+) -> Option<Element<'a, Message>> {
+    use aflos_integration::MemberRow;
+    let (_, live) = state.integrations.by_network(network)?;
+    let rows = live.members.get(section).filter(|r| !r.is_empty())?;
+    let starts = live
+        .hello
+        .as_ref()
+        .is_some_and(|h| h.supports.actions.contains(&Action::StartChat));
+    let mut list = column![].spacing(2);
+    for r in rows {
+        match r {
+            MemberRow::Group { name, count } => {
+                list = list.push(ui::section(&format!("{name} — {count}"), p))
+            }
+            MemberRow::Person {
+                id,
+                name,
+                avatar,
+                status,
+            } => {
+                let dot = match status.as_deref() {
+                    Some("online") => p.success(),
+                    Some("idle" | "dnd") => p.warning(),
+                    _ => p.text_muted(),
+                };
+                let url = avatar
+                    .as_deref()
+                    .map(|k| chats::url(network, FetchForm::Original, k));
+                let line = row![
+                    ui::avatar(
+                        name,
+                        crate::web_picture(session, url.as_deref()),
+                        22.0,
+                        p.network(network.spec()),
+                        p,
+                        None
+                    ),
+                    ui::sans(name.clone(), 13.0, Weight::Normal, p.text()).width(Length::Fill),
+                    ui::swatch(dot, 8.0, 8.0, 4.0),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
+                list = list.push(match starts {
+                    true => ui::row_button(
+                        line,
+                        Message::NewChatStartWith(network, id.clone()),
+                        false,
+                        p,
+                        l,
+                    )
+                    .padding([4, 8])
+                    .into(),
+                    false => Element::from(iced::widget::container(line).padding([4, 8])),
+                });
+            }
+        }
+    }
+    Some(
+        scrollable(list.padding([10, 8]))
+            .height(Length::Fill)
+            .into(),
+    )
 }

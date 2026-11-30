@@ -98,7 +98,7 @@ Mesh-Node has no WhatsApp or Discord code.
   app's WhatsApp-only code goes, and WhatsApp runs as a bundled
   integration. **Accept:** the checkpoint parity list below, WhatsApp half,
   by hand; no `Network::WhatsApp` left.
-- [ ] **Task 10: Discord through the protocol.** The same for `aflos-dc`;
+- [x] **Task 10: Discord through the protocol.** The same for `aflos-dc`;
   the old browser path (`engine.rs`, `agent.js`, `whatsapp-agent.js`)
   goes too. **Accept:** the parity list, Discord half; `crates/aflos-discord`
   holds only `mesh.rs`.
@@ -245,6 +245,28 @@ the parity list passes again.
   its bigger profile pictures. Removing the bundled WhatsApp in Accounts
   lasts until the next start (it's re-added while bundled); Turn off
   sticks.
+- **Task 10:** `aflos-dc` speaks the protocol the same way
+  (`aflos-dc/src/proto.rs`): sign-in by email and password, then a 2FA
+  code (its QR code isn't passed on, as the native helper never showed
+  it); DMs at Home and a section per server, text channels by category,
+  voice channels as rooms; voice state, Go Live streams and DM rings as
+  the Voice block; member lists on request; invites through Join by link;
+  starting a DM through StartChat; its camera and screen settings are six
+  Choice settings, sent once the session is up. Video tracks follow a new
+  protocol rule: a member's id for their camera, `<id>:screen` for their
+  screen, so Aflos labels tiles by name. Bundled as `aflos.discord` with
+  0.6's folder, and under `discord_native_wrapper` when it's set (the
+  maintainer's VPN namespace; it fails closed, as before). Made generic on
+  the way: a section's member list (pressing someone starts a chat),
+  voice room join and leave sounds, the user panel's voice line and its
+  mute, deafen and leave, section icons on the rail, Join by invite in
+  Create or join (and its dialog), and Ctrl K finding sections. Gone from
+  the app: the hidden Discord client, its engine browser (`engine.rs`,
+  `agent.js`, start-up and config), the server pane, voice channels, call
+  and ring bars, the sign-in form, video settings, the probe example.
+  `Network::Discord` stays, for Discord rooms bridged into Matrix: they
+  keep their tag and rail folder but have no call buttons any more.
+  `crates/aflos-discord` holds only `mesh.rs`.
 
 ## Changes while planning
 

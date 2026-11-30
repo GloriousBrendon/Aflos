@@ -5,36 +5,8 @@
 
 use super::*;
 // Named, so the glob above doesn't clash with std's `column!`.
-use iced::widget::{column, image, row, svg};
+use iced::widget::{column, row};
 use aflos_core::networks::{Auth, NETWORKS, NetworkSpec, Step};
-
-/// A sign-in QR code, ready to draw.
-pub(crate) enum LoginQr {
-    Png(image::Handle),
-    Svg(svg::Handle),
-}
-
-impl From<aflos_discord::Qr> for LoginQr {
-    fn from(qr: aflos_discord::Qr) -> Self {
-        match qr {
-            aflos_discord::Qr::Png(bytes) => LoginQr::Png(image::Handle::from_bytes(bytes)),
-            aflos_discord::Qr::Svg(bytes) => LoginQr::Svg(svg::Handle::from_memory(bytes)),
-        }
-    }
-}
-
-/// The native Discord helper's email + password sign-in form.
-#[derive(Debug, Default)]
-pub(crate) struct DcSignIn {
-    pub login: String,
-    pub password: String,
-    pub code: String,
-    /// Discord asked for a 2FA code.
-    pub asking_code: bool,
-    /// Sent; waiting for Discord's answer.
-    pub busy: bool,
-    pub error: Option<String>,
-}
 
 /// Where a network's account stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,20 +41,8 @@ pub(crate) fn link(state: &App, network: Network) -> Link {
             _ if state.matrix_login.busy => Link::Connecting,
             _ => Link::SignedOut,
         },
-        Network::Discord => match (&state.discord_state, &state.discord) {
-            (Some(snapshot), _) => match &snapshot.me {
-                Some(me) => Link::Linked {
-                    name: me.name.clone(),
-                    meta: format!("{} · {}", count(snapshot.guilds.len(), "server"), count(snapshot.dms.len(), "DM")),
-                },
-                None => Link::SignedOut,
-            },
-            _ if state.login_qr.contains_key("dc") => Link::SignedOut,
-            (None, Some(_)) => Link::Connecting,
-            // The native helper is always running; it just hasn't reported yet.
-            (None, None) if state.discord_native.is_some() => Link::Connecting,
-            (None, None) => Link::Offline,
-        },
+        // Discord rooms bridged into Matrix; Discord itself is an integration.
+        Network::Discord => Link::Offline,
         Network::Integration(_) => match state.integrations.by_network(network) {
             Some((_, live)) => match live.state {
                 Some(aflos_integration::State::Online) => Link::Linked {
@@ -151,30 +111,6 @@ fn spec_link(state: &App, spec: &NetworkSpec) -> Option<Link> {
     }
 }
 
-fn all_synced(state: &App, network: Network) -> bool {
-    network.spec().sync.iter().all(|item| synced(state, network, item.key))
-}
-
-/// The engine snapshots for the rail and the channel list: as they came, or
-/// less what the sync switches leave out.
-pub(crate) fn shown_discord(state: &App) -> Option<&aflos_discord::Snapshot> {
-    if all_synced(state, Network::Discord) { state.discord_state.as_ref() } else { state.discord_shown.as_ref() }
-}
-
-/// Rebuilds the filtered snapshots, after a new snapshot or a switch flips.
-pub(crate) fn refresh_shown(state: &mut App) {
-    let (dms, servers) = (synced(state, Network::Discord, "dms"), synced(state, Network::Discord, "servers"));
-    state.discord_shown = state.discord_state.clone().filter(|_| !(dms && servers)).map(|mut shown| {
-        if !dms {
-            shown.dms.clear();
-        }
-        if !servers {
-            shown.guilds.clear();
-        }
-        shown
-    });
-}
-
 /// Notes that a network has been linked, so a later sign-out from elsewhere
 /// shows it as needing a relink rather than vanishing.
 pub(crate) fn remember_linked(state: &mut App, network: Network) {
@@ -193,24 +129,22 @@ pub(crate) fn start_link(state: &App, network: Network) -> Result<(), String> {
     let (Some(host), Some(url)) = (spec.engine, spec.login_url) else {
         return Ok(());
     };
-    // The native helpers are always up and show their QR code when unlinked.
-    if network == Network::Discord && state.discord_native.is_some() {
-        return Ok(());
-    }
-    match &state.discord_socket {
-        Some(socket) if aflos_discord::is_running(socket) => aflos_discord::open(socket, host, url, false),
-        _ => match &state.discord_command {
-            Some(cmd) => run_command(cmd).map_err(|e| e.to_string()),
-            None => Err("no engine configured (discord_engine_command)".into()),
-        },
-    }
+    // No built-in network signs in through a browser tab any more.
+    let _ = (state, host, url);
+    Ok(())
+}
+
+/// Whether Accounts lists it. Discord's entry stays for the Discord rooms
+/// bridged into Matrix; Discord itself is an integration now.
+fn listed(spec: &NetworkSpec) -> bool {
+    spec.id != "dc"
 }
 
 /// Picks the network the panel opens on: the first ready one not linked yet.
 pub(crate) fn default_pick(state: &App) -> &'static str {
     NETWORKS
         .iter()
-        .filter(|n| !n.soon())
+        .filter(|n| !n.soon() && listed(n))
         .find(|n| spec_link(state, n).is_some_and(|link| !matches!(link, Link::Linked { .. })))
         .unwrap_or(&NETWORKS[0])
         .id
@@ -249,7 +183,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
     // Connected: every account that's linked, or was and needs relinking.
     let mut rows = column![];
     let mut count = 0;
-    for spec in NETWORKS {
+    for spec in NETWORKS.iter().filter(|s| listed(s)) {
         let Some(link) = spec_link(state, spec) else { continue };
         let (name, meta, label, color, warn) = match &link {
             Link::Linked { name, meta } => (name.clone(), meta.clone(), "● synced", p.success(), false),
@@ -351,7 +285,8 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
 
     // Add a network: four to a row, or two when the window's narrow.
     let mut grid = column![].spacing(8);
-    for chunk in NETWORKS.chunks(columns) {
+    let addable: Vec<&'static NetworkSpec> = NETWORKS.iter().filter(|s| listed(s)).collect();
+    for chunk in addable.chunks(columns) {
         let mut line = row![].spacing(8);
         for spec in chunk {
             line = line.push(network_card(state, spec, selected == spec.id));
@@ -496,7 +431,6 @@ pub(crate) fn panel<'a>(state: &'a App) -> Element<'a, Message> {
             Step::SignIn | Step::Code => (
                 match (spec.auth, &link) {
                     (_, Some(Link::Offline)) => "Starting…",
-                    _ if spec.id == "dc" && state.discord_native.is_some() => "Waiting for sign-in…",
                     (Auth::Qr, _) => "Waiting for your phone…",
                     (Auth::Password, _) if state.matrix_login.busy => "Signing in…",
                     (Auth::Password, _) => "Sign in",
@@ -565,16 +499,10 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
         ]
         .spacing(6)
     };
-    if spec.id == "dc" && state.discord_native.is_some() {
-        return discord_password(state);
-    }
     match spec.auth {
         Auth::Qr => {
-            let qr = state.login_qr.get(spec.id).filter(|_| matches!(link, Some(Link::SignedOut)));
-            let code: Element<'a, Message> = match qr {
-                Some(LoginQr::Png(handle)) => image(handle.clone()).width(200).height(200).into(),
-                Some(LoginQr::Svg(handle)) => svg(handle.clone()).width(200).height(200).into(),
-                None => container(text(match link {
+            let code: Element<'a, Message> = match () {
+                () => container(text(match link {
                     None => "The network supplies the code.",
                     Some(Link::Offline) => "Starting the engine…",
                     _ => "Getting a code…",
@@ -653,72 +581,13 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
     }
 }
 
-/// Native Discord's sign-in fields, by ID (for the focus).
-pub(crate) const DC_LOGIN: &str = "dc-login";
-pub(crate) const DC_CODE: &str = "dc-code";
-
 /// The first field of a network's sign-in form, if it has one: Matrix's
-/// homeserver, native Discord's email (or its 2FA code).
-pub(crate) fn first_field(state: &App, id: &str) -> Option<&'static str> {
+/// homeserver.
+pub(crate) fn first_field(_state: &App, id: &str) -> Option<&'static str> {
     match Network::from_id(id)? {
         Network::Matrix => Some("HOMESERVER"),
-        Network::Discord if state.discord_native.is_some() => {
-            Some(if state.dc_sign_in.asking_code { DC_CODE } else { DC_LOGIN })
-        }
         _ => None,
     }
-}
-
-/// Native Discord: email + password, then a 2FA code if it's on. No phone.
-fn discord_password(state: &App) -> Element<'_, Message> {
-    let p = &state.palette;
-    let f = &state.dc_sign_in;
-    let ready = state.discord.is_some() && !f.busy;
-    let label = |s: &'static str| ui::mono(s, 11.0, p.text_muted());
-    let mut form = if f.asking_code {
-        column![
-            label("2FA CODE"),
-            text_input("123456", &f.code)
-                .id(iced::widget::Id::new(DC_CODE))
-                .on_input(Message::DcSignInCode)
-                .on_submit_maybe(ready.then_some(Message::DcSignInSubmit))
-                .padding([10, 12])
-                .size(13),
-            text("From your authenticator app, or a backup code.").size(12).color(p.text_muted()),
-        ]
-    } else {
-        column![
-            label("EMAIL OR PHONE"),
-            text_input("you@example.com", &f.login)
-                .id(iced::widget::Id::new(DC_LOGIN))
-                .on_input(Message::DcSignInLogin)
-                .on_submit_maybe(ready.then_some(Message::DcSignInSubmit))
-                .padding([10, 12])
-                .size(13),
-            label("PASSWORD"),
-            text_input("", &f.password)
-                .on_input(Message::DcSignInPassword)
-                .on_submit_maybe(ready.then_some(Message::DcSignInSubmit))
-                .secure(true)
-                .padding([10, 12])
-                .size(13),
-        ]
-    }
-    .spacing(6);
-    let action = if f.busy { "Signing in…" } else if f.asking_code { "Confirm code" } else { "Sign in" };
-    form = form.push(
-        button(container(ui::sans(action, 14.0, Weight::Semibold, p.text_bright())).center_x(Length::Fill))
-            .width(Length::Fill)
-            .padding(12)
-            .style(flat_button_style(p))
-            .on_press_maybe(ready.then_some(Message::DcSignInSubmit)),
-    );
-    if let Some(error) = &f.error {
-        form = form.push(text(error).size(12).color(p.danger()));
-    }
-    form.push(text("Aflos talks to Discord directly. Your password goes only to Discord and isn't stored; Aflos keeps the session token on this PC.").size(12).color(p.text_muted()))
-        .spacing(10)
-        .into()
 }
 
 /// Step 2: what shows up in Aflos.

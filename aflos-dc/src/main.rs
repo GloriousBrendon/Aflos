@@ -1,8 +1,8 @@
 //! aflos-dc: Discord for Aflos, natively (no browser engine).
 //!
-//! `aflos-dc --data <dir>`. Commands arrive on stdin as `{"fn":..,"args":[..]}`
-//! lines; reports go out on stdout as `{"binding":..,"payload":"<json string>"}`
-//! lines, the same bindings `agent.js` emits. Logs go to stderr.
+//! An Aflos integration (SPEC-integrations): it speaks the integration
+//! protocol on stdin and stdout (`proto`), its data in the folder Aflos's
+//! hello names (or `--data <dir>`). Logs go to stderr.
 //!
 //! Login is remote-auth (QR) or a stored token; the gateway keeps the snapshot
 //! current; songbird does voice (RTP/Opus, GCM, DAVE). Video/screen-share are
@@ -12,6 +12,7 @@
 mod audio;
 mod gateway;
 mod login;
+mod proto;
 mod rest;
 // The vendored songbird's H264 reassembler (Discord video), tested here:
 // a patched crate's own tests don't run outside its workspace.
@@ -20,11 +21,9 @@ mod rest;
 mod songbird_h264;
 mod voice;
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
@@ -32,29 +31,34 @@ use gateway::State;
 use rest::Rest;
 use voice::Voice;
 
-#[derive(Debug, Deserialize)]
+/// One of this helper's own calls (`proto` turns protocol commands into these).
+#[derive(Debug)]
 struct Cmd {
-    #[serde(rename = "fn")]
     func: String,
-    #[serde(default)]
     args: Vec<String>,
 }
 
-fn parse_cmd(line: &str) -> Option<Cmd> {
-    serde_json::from_str(line.trim()).ok()
+/// A protocol line from Aflos: one of this helper's calls, or `Err(())` to
+/// quit; `Ok(None)` when there's nothing to do.
+fn parse_cmd(line: &str) -> Result<Option<Cmd>, ()> {
+    match proto::turn(line) {
+        Some(proto::Turned::Call { func, args }) => Ok(Some(Cmd { func, args })),
+        Some(proto::Turned::Quit) => Err(()),
+        Some(proto::Turned::Done) | None => Ok(None),
+    }
 }
 
-/// One stdout line: the payload travels as a JSON string inside the frame.
+/// A report: `proto` sends it to Aflos as protocol events.
 fn emit(binding: &str, payload: &Value) {
-    let line = json!({ "binding": binding, "payload": serde_json::to_string(payload).unwrap_or_else(|_| "null".into()) }).to_string();
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
+    proto::emit(binding, payload);
 }
 
-fn data_dir() -> PathBuf {
+/// `--data <dir>` if given (Aflos 0.6's folder, kept while it's bundled),
+/// else the folder Aflos's hello names.
+fn data_dir(hello: Option<&aflos_integration::Hello>) -> PathBuf {
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    let dir = args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    dir.or_else(|| hello.map(|h| h.data_dir.clone())).unwrap_or_else(|| PathBuf::from("."))
 }
 
 #[tokio::main]
@@ -70,7 +74,9 @@ async fn main() -> anyhow::Result<()> {
         unsafe { timeBeginPeriod(1) };
     }
 
-    let dir = data_dir();
+    // Aflos says hello first; nothing else runs until it has.
+    let hello = proto::handshake();
+    let dir = data_dir(hello.as_ref());
     std::fs::create_dir_all(&dir)?;
 
     // stdin on a plain thread: a blocked async read would hold up shutdown.
@@ -136,8 +142,9 @@ async fn show_qr_until_linked(dir: &Path, cmds: &mut mpsc::UnboundedReceiver<Str
                     // Signing in by password; nothing else applies while logged out.
                     Some(line) => {
                         let step = match parse_cmd(&line) {
-                            Some(Cmd { func, args }) if func == "login" && args.len() == 2 => login::password(&args[0], &args[1]).await,
-                            Some(Cmd { func, args }) if func == "loginCode" && args.len() == 1 => match &ticket {
+                            Err(()) => { auth.abort(); return false; }
+                            Ok(Some(Cmd { func, args })) if func == "login" && args.len() == 2 => login::password(&args[0], &args[1]).await,
+                            Ok(Some(Cmd { func, args })) if func == "loginCode" && args.len() == 1 => match &ticket {
                                 Some(t) => login::code(t, &args[0]).await,
                                 None => login::Password::Failed("Sign in with your email and password first.".into()),
                             },
@@ -200,6 +207,9 @@ async fn run_session(
                         if !ready_sent && state.lock().await.me.is_some() {
                             ready_sent = true;
                             emit("dcReady", &json!({}));
+                            // The video settings Aflos keeps, now there's a session to take them.
+                            let quality = Cmd { func: "videoQuality".into(), args: vec![proto::video_quality()] };
+                            handle(&quality, &state, &rest, &gw_cmd_tx, &mut voice, &notify_tx).await;
                         }
                         snapshot_due = true;
                     }
@@ -258,7 +268,11 @@ async fn run_session(
             line = cmds.recv() => match line {
                 None => break SessionEnd::StdinClosed,
                 Some(line) => {
-                    let Some(cmd) = parse_cmd(&line) else { continue };
+                    let cmd = match parse_cmd(&line) {
+                        Ok(Some(cmd)) => cmd,
+                        Ok(None) => continue,
+                        Err(()) => break SessionEnd::StdinClosed,
+                    };
                     if handle(&cmd, &state, &rest, &gw_cmd_tx, &mut voice, &notify_tx).await {
                         rest.logout().await;
                         break SessionEnd::SignedOut;
@@ -546,23 +560,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_line_protocol() {
-        let c = parse_cmd(r#"{"fn":"send","args":["5","hi"]}"#).unwrap();
-        assert_eq!(c.func, "send");
-        assert_eq!(c.args, vec!["5", "hi"]);
-        assert_eq!(parse_cmd(r#"{"fn":"leave"}"#).unwrap().args.len(), 0);
-        assert!(parse_cmd("not json").is_none());
-    }
-
-    #[test]
-    fn frames_payload_as_a_json_string() {
-        // The frame carries the payload as a *string*, matching aflos-wa.
-        let payload = json!({ "a": 1 });
-        let line = json!({ "binding": "meshEmit", "payload": serde_json::to_string(&payload).unwrap() }).to_string();
-        let v: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(v["binding"], "meshEmit");
-        assert!(v["payload"].is_string());
-        let inner: Value = serde_json::from_str(v["payload"].as_str().unwrap()).unwrap();
-        assert_eq!(inner["a"], 1);
+    fn protocol_lines_become_its_calls() {
+        let send = r#"{"id":4,"cmd":"send","chat":"5","text":"hi"}"#;
+        let Ok(Some(c)) = parse_cmd(send) else { panic!("send") };
+        assert_eq!((c.func.as_str(), c.args.as_slice()), ("send", &["5".to_string(), "hi".to_string()][..]));
+        let Ok(Some(c)) = parse_cmd(r#"{"id":5,"cmd":"leave"}"#) else { panic!("leave") };
+        assert!(c.args.is_empty());
+        assert!(matches!(parse_cmd("not json"), Ok(None)));
+        assert!(matches!(parse_cmd(r#"{"id":6,"cmd":"quit"}"#), Err(())));
     }
 }
