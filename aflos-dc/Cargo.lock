@@ -47,6 +47,7 @@ dependencies = [
 name = "aflos-dc"
 version = "0.1.0"
 dependencies = [
+ "aflos-integration",
  "aflos-media",
  "anyhow",
  "async-channel",
@@ -72,6 +73,14 @@ dependencies = [
  "tokio-tungstenite 0.26.2",
  "tracing",
  "winresource",
+]
+
+[[package]]
+name = "aflos-integration"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

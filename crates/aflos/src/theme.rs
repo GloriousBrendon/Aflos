@@ -341,12 +341,7 @@ pub struct Config {
     /// Command the 🎧 button runs instead (e.g. a script that shows a voice
     /// window); wins over `discord_voice_url`.
     pub discord_voice_command: Option<String>,
-    /// DevTools socket of the hidden Discord client that Aflos drives for
-    /// Discord voice (default: `$XDG_RUNTIME_DIR/discord-engine.sock`).
-    pub discord_engine_socket: Option<String>,
-    /// Command that starts that client when its socket isn't there yet.
-    pub discord_engine_command: Option<String>,
-    /// What the native Discord helper (`aflos-dc`) runs under, as a command
+    /// What the bundled Discord integration (`aflos-dc`) runs under, as a command
     /// line Aflos appends the helper and its arguments to: e.g. something that
     /// enters the VPN's network namespace, so Discord's chat, voice and media
     /// all go through it, as with the engine browser. Fails closed: if it
@@ -413,9 +408,6 @@ pub struct Config {
     /// Aflos calls' voice quality: `low`, `standard` (unset), `high`, `studio`.
     #[serde(default)]
     pub audio_quality: Option<String>,
-    /// Discord camera and screen share settings, as `videoQuality` takes them.
-    #[serde(default)]
-    pub discord_video: Option<serde_json::Value>,
 }
 
 /// The animated backgrounds (see rain.rs).

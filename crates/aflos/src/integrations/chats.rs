@@ -228,7 +228,6 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 (session.mesh_mine, session.web_marks) = marks(messages);
                 session.timeline = timeline(network, messages);
                 let clients = Clients {
-                    discord: state.discord.as_ref(),
                     mesh: state.mesh.node.as_ref(),
                     spaces: &state.mesh.spaces,
                     integrations: &state.integrations,
@@ -280,6 +279,21 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 dm: kind == aflos_integration::ChatKind::Direct,
             };
             return Task::done(Message::WebChatSelected(open));
+        }
+        // An invite being joined in the join dialog.
+        Event::Reply { id, ok, error } if matches!(&state.screen, Screen::LoggedIn(s) if s.join_server.as_ref().is_some_and(|d| d.waiting == Some(*id))) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(dialog) = &mut session.join_server
+            {
+                (dialog.busy, dialog.waiting) = (false, None);
+                dialog.note = Some(match (ok, error) {
+                    (true, _) => ("✓ Joined.".to_string(), false),
+                    (false, error) => (
+                        format!("✗ {}", error.as_deref().unwrap_or("That didn't work.")),
+                        true,
+                    ),
+                });
+            }
         }
         Event::Reply {
             ok: false,

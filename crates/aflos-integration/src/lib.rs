@@ -342,6 +342,9 @@ pub enum Event {
     /// Where we are in voice rooms, and what's ringing.
     Voice(Voice),
     /// A frame of someone's video (or our own, `local`), as JPEG, base64.
+    /// `track` names whose it is: a voice room member's id for their camera,
+    /// `<id>:screen` for their screen share (Aflos labels those tiles with
+    /// their name); any other track shows unlabelled.
     Video {
         track: String,
         #[serde(default)]

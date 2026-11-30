@@ -55,6 +55,8 @@ pub(crate) struct Live {
     pub dismissed: Vec<String>,
     /// The share picker: `Some(empty)` while its screens are asked for.
     pub sources: Option<Vec<crate::ShareChoice>>,
+    /// Sections' member lists, once asked for.
+    pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,9 +129,10 @@ pub(crate) enum Update {
 }
 
 /// The integrations shipped beside Aflos (until 0.7.0: PLAN Task 16), added
-/// to the configured ones unless the config already has them. WhatsApp keeps
-/// its 0.6 folder, so it stays signed in.
-pub(crate) fn with_bundled(mut entries: Vec<Entry>) -> Vec<Entry> {
+/// to the configured ones unless the config already has them. Each keeps its
+/// 0.6 folder, so it stays signed in. Discord runs under `discord_wrapper`
+/// when it's set (a VPN's namespace, say), as it did: it fails closed.
+pub(crate) fn with_bundled(mut entries: Vec<Entry>, discord_wrapper: &[String]) -> Vec<Entry> {
     let exe = |name: &str| {
         let file = if cfg!(windows) {
             format!("{name}.exe")
@@ -152,8 +155,36 @@ pub(crate) fn with_bundled(mut entries: Vec<Entry>) -> Vec<Entry> {
             off: false,
         });
     }
+    if let Some(helper) = exe("aflos-dc")
+        && !entries.iter().any(|e| e.id == DISCORD)
+    {
+        let data = data_dir().join("discord").to_string_lossy().into_owned();
+        entries.push(bundled_discord(helper, data, discord_wrapper));
+    }
     entries
 }
+
+/// The bundled Discord entry: `aflos-dc --data <dir>`, under the wrapper if
+/// there is one (the wrapper's program, its arguments, then the helper's).
+pub(crate) fn bundled_discord(helper: PathBuf, data: String, wrapper: &[String]) -> Entry {
+    let helper_args = [helper.to_string_lossy().into_owned(), "--data".into(), data];
+    let (program, args) = match wrapper.split_first() {
+        Some((program, rest)) => (
+            PathBuf::from(program),
+            rest.iter().cloned().chain(helper_args).collect(),
+        ),
+        None => (helper, helper_args[1..].to_vec()),
+    };
+    Entry {
+        id: DISCORD.into(),
+        program,
+        args,
+        off: false,
+    }
+}
+
+/// The bundled Discord integration's id.
+pub(crate) const DISCORD: &str = "aflos.discord";
 
 /// The bundled WhatsApp integration's id.
 pub(crate) const WHATSAPP: &str = "aflos.whatsapp";
@@ -346,6 +377,7 @@ impl Integrations {
                 Event::Call { call } => {
                     live.call = call.filter(|c| c.phase != aflos_integration::Phase::Ended)
                 }
+                Event::Members { section, rows } => drop(live.members.insert(section, rows)),
                 Event::Voice(voice) => {
                     live.dismissed
                         .retain(|r| voice.ringing.iter().any(|x| x.room == *r));
@@ -613,6 +645,7 @@ pub(crate) fn logo<'a>(live: &Live, size: f32, color: iced::Color) -> Element<'a
 /// Its folder's tiles: one per section that isn't Home's (a server, its
 /// groups), or, until it's signed in, one tile to sign in from.
 pub(crate) fn rail_tiles<'a>(
+    session: &'a crate::Session,
     active: Option<(Network, &str)>,
     live: &'a Live,
     network: Network,
@@ -654,13 +687,27 @@ pub(crate) fn rail_tiles<'a>(
                 .filter(|c| !c.muted)
                 .map(|c| c.unread.max(c.mentions))
                 .sum();
-            let face = ui::mono_bold(
-                crate::initials(&section.name),
-                13.0,
-                if active { color } else { p.text() },
-            );
+            // Its picture (a server's icon), else its initials.
+            let url = section
+                .icon
+                .as_deref()
+                .map(|k| chats::url(network, aflos_integration::FetchForm::Original, k));
+            let face: Element<'a, Message> = match crate::web_picture(session, url.as_deref()) {
+                Some(handle) => iced::widget::image(handle.clone())
+                    .width(40)
+                    .height(40)
+                    .border_radius((l.rounding - 2.0).max(0.0))
+                    .content_fit(iced::ContentFit::Cover)
+                    .into(),
+                None => ui::mono_bold(
+                    crate::initials(&section.name),
+                    13.0,
+                    if active { color } else { p.text() },
+                )
+                .into(),
+            };
             let tile = crate::rail_tile(
-                face.into(),
+                face,
                 active,
                 Some(Message::IntegrationSection(network, section.id.clone())),
                 p,

@@ -82,6 +82,11 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &aflos_integrat
                 .map(|r| (r.room.clone(), r.name.clone()))
                 .collect();
             cues(name, None, None, &old, &new);
+            if let Some(live) = live
+                && let Some(sound) = room_sound(&live.voice, voice, &live.chats.me)
+            {
+                crate::sounds::play(sound, &state.sounds, crate::speaker(state));
+            }
         }
         Event::Video { track, local, jpeg } => {
             use base64::Engine as _;
@@ -95,11 +100,12 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &aflos_integrat
             if let Some(frame) = frame {
                 let (w, h) = frame.dimensions();
                 let handle = iced::widget::image::Handle::from_rgba(w, h, frame.into_raw());
+                let label = live.and_then(|l| label(&l.voice, track));
                 let tile = VideoTile {
                     frame: handle,
                     local: *local,
                     at: std::time::Instant::now(),
-                    label: None,
+                    label,
                 };
                 state
                     .video
@@ -113,6 +119,60 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &aflos_integrat
         ),
         _ => {}
     }
+}
+
+/// Someone joining or leaving the voice room we're in (not us, and not
+/// our own joining or leaving).
+pub(crate) fn room_sound(
+    old: &aflos_integration::Voice,
+    new: &aflos_integration::Voice,
+    me: &str,
+) -> Option<crate::sounds::Sound> {
+    use crate::sounds::Sound;
+    if !(old.connected && new.connected && old.room == new.room) {
+        return None;
+    }
+    let others = |v: &aflos_integration::Voice| -> std::collections::HashSet<String> {
+        v.members
+            .iter()
+            .filter(|m| m.id != me)
+            .map(|m| m.id.clone())
+            .collect()
+    };
+    let (before, after) = (others(old), others(new));
+    if after.difference(&before).next().is_some() {
+        Some(Sound::VoiceJoin)
+    } else if before.difference(&after).next().is_some() {
+        Some(Sound::VoiceLeave)
+    } else {
+        None
+    }
+}
+
+/// A video tile's label: the member whose camera it is, or "<name>'s
+/// screen" (the protocol's track names).
+pub(crate) fn label(voice: &aflos_integration::Voice, track: &str) -> Option<String> {
+    let (id, screen) = match track.strip_suffix(":screen") {
+        Some(id) => (id, true),
+        None => (track, false),
+    };
+    let name = voice
+        .members
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| m.name.clone())
+        .or_else(|| {
+            voice
+                .streams
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.name.clone())
+        })?;
+    Some(if screen {
+        format!("{name}'s screen")
+    } else {
+        name
+    })
 }
 
 /// The prefix of its video tracks in `App::video`.
@@ -239,6 +299,16 @@ fn video(state: &App, network: Network) -> impl Iterator<Item = &VideoTile> {
         .iter()
         .filter(move |(id, t)| id.starts_with(&prefix) && video_live(id, t))
         .map(|(_, t)| t)
+}
+
+/// The integration voice room we're in, if any: the user panel's mute,
+/// deafen and leave drive it.
+pub(crate) fn in_voice(state: &App) -> Option<(Network, &aflos_integration::Voice)> {
+    state
+        .integrations
+        .ready()
+        .find(|(_, l, _)| l.voice.connected)
+        .map(|(_, l, n)| (n, &l.voice))
 }
 
 /// What its calls can do, when a call can be started now (none going).

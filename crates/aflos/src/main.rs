@@ -107,32 +107,10 @@ struct App {
     extras: theme::Extras,
     /// When the theme files were last (re)read, "HH:MM", for the Rice page.
     theme_reloaded: String,
-    /// Socket of the hidden Discord client (Discord voice), if configured.
-    discord_socket: Option<PathBuf>,
-    /// Command that starts it (`discord_engine_command`).
-    discord_command: Option<String>,
-    /// The native Discord helper (`aflos-dc`) beside Aflos's own binary, when it's
-    /// there; Discord then runs in it instead of the engine browser.
-    discord_native: Option<PathBuf>,
-    /// What it runs under (`discord_native_wrapper`), if anything.
-    discord_native_wrapper: Vec<String>,
-    /// Its email + password sign-in form.
-    dc_sign_in: accounts::DcSignIn,
     /// Sound settings (config.toml `[sounds]`).
     sounds: sounds::Settings,
     /// The ring playing, and what for.
     ringer: Option<(sounds::Sound, sounds::Ringer)>,
-    /// Discord calls declined here (Discord rings on until the caller gives up).
-    dc_ring_dismissed: Vec<String>,
-    /// Handle to drive it, while connected.
-    discord: Option<aflos_discord::Engine>,
-    /// Its latest voice state.
-    discord_state: Option<aflos_discord::Snapshot>,
-    /// Each signed-out engine site's current QR code, by network id.
-    login_qr: HashMap<&'static str, accounts::LoginQr>,
-    /// The engine snapshots less what the sync switches leave out, while
-    /// any are off (`accounts::refresh_shown`).
-    discord_shown: Option<aflos_discord::Snapshot>,
     /// Networks that have been linked (so a sign-out elsewhere reads as
     /// "needs relink"), and the sync switches that are off (`wa:groups`).
     linked: Vec<String>,
@@ -312,10 +290,6 @@ struct Session {
     selected_output: String,
     /// From config.toml; shows the 🎧 Discord voice button when set.
     discord_voice: Option<theme::DiscordVoice>,
-    /// Discord camera and screen share settings as chosen (config.toml), and
-    /// as the helper uses them within the account's tier (SPEC-voice-quality).
-    dc_video_want: serde_json::Value,
-    dc_video_used: Option<serde_json::Value>,
     /// The pane with the accent border.
     focused: Pane,
     show_members: bool,
@@ -323,9 +297,6 @@ struct Session {
     groups: Vec<SpaceGroup>,
     /// The space shown in the channel pane; `None` is Home.
     active_space: Option<OwnedRoomId>,
-    /// The Discord server (from the hidden client) shown in the channel pane
-    /// instead of a space.
-    active_guild: Option<String>,
     /// The Aflos Space (SPEC-spaces) shown in the channel pane instead.
     active_mesh_space: Option<String>,
     /// An integration's section open in the channel pane (a server, its
@@ -518,15 +489,10 @@ impl Session {
             selected_input: DEFAULT_DEVICE.to_string(),
             selected_output: DEFAULT_DEVICE.to_string(),
             discord_voice: theme::load_discord_voice(&config_path()),
-            dc_video_want: theme::load_config(&config_path())
-                .discord_video
-                .unwrap_or_else(default_dc_video),
-            dc_video_used: None,
             focused: Pane::Chat,
             show_members: true,
             groups: Vec::new(),
             active_space: None,
-            active_guild: None,
             active_mesh_space: None,
             active_section: None,
             folders_open: [true; 4],
@@ -771,7 +737,6 @@ struct WebChat {
 macro_rules! clients {
     ($state:expr) => {
         Clients {
-            discord: $state.discord.as_ref(),
             mesh: $state.mesh.node.as_ref(),
             spaces: &$state.mesh.spaces,
             integrations: &$state.integrations,
@@ -782,7 +747,6 @@ macro_rules! clients {
 /// The hidden web clients, for sending a web chat's actions to its own.
 /// Built from `App`'s fields, so it can sit beside a `&mut` session.
 struct Clients<'a> {
-    discord: Option<&'a aflos_discord::Engine>,
     mesh: Option<&'a mesh::Node>,
     /// For a channel's mentions.
     spaces: &'a [mesh::Space],
@@ -794,7 +758,6 @@ impl Clients<'_> {
     /// isn't running.
     fn open(&self, chat: &WebChat) -> bool {
         match chat.network {
-            Network::Discord => self.discord.map(|e| e.open_channel(&chat.id)).is_some(),
             Network::Mesh => self.mesh.map(|n| mesh_spaces::open(n, &chat.id)).is_some(),
             Network::Integration(_) => {
                 let open = aflos_integration::Cmd::Open {
@@ -802,24 +765,22 @@ impl Clients<'_> {
                 };
                 self.integrations.send(chat.network, open).is_some()
             }
-            Network::Matrix => false,
+            Network::Matrix | Network::Discord => false,
         }
     }
     fn close(&self, chat: &WebChat) {
         match chat.network {
-            Network::Discord => self.discord.map(aflos_discord::Engine::close_channel),
             Network::Integration(_) => self
                 .integrations
                 .send(chat.network, aflos_integration::Cmd::Open { chat: None })
                 .map(drop),
             // Opening another chat is enough for mesh-node.
-            Network::Mesh | Network::Matrix => None,
+            Network::Mesh | Network::Matrix | Network::Discord => None,
         };
     }
     /// `reply_to` (a web message id) quotes that message; WhatsApp and Aflos.
     fn send(&self, chat: &WebChat, text: &str, reply_to: Option<&str>) -> bool {
         match chat.network {
-            Network::Discord => self.discord.map(|e| e.send_message(&chat.id, text)).is_some(),
             Network::Mesh => self.mesh.map(|n| mesh_spaces::send(n, self.spaces, &chat.id, text, reply_to)).is_some(),
             Network::Integration(_) => {
                 let send = aflos_integration::Cmd::Send {
@@ -829,11 +790,10 @@ impl Clients<'_> {
                 };
                 self.integrations.send(chat.network, send).is_some()
             }
-            Network::Matrix => false,
+            Network::Matrix | Network::Discord => false,
         }
     }
-    /// WhatsApp's media (message photos, its profile picture CDN) goes
-    /// through its own tab; everything else through Discord's.
+    /// Aflos's own files through mesh-node; integrations' media through them.
     fn fetch_media(&self, url: &str) {
         if let Some(rest) = url.strip_prefix("mesh-file:") {
             // `<chat>:<message>:<index>`, a channel's chat holding a `:` too;
@@ -844,75 +804,7 @@ impl Clients<'_> {
             }
         } else if url.starts_with("int:") {
             integrations::chats::fetch(self, url);
-        } else {
-            self.discord.map(|e| e.fetch_media(url));
         }
-    }
-}
-
-/// Discord messages as timeline rows, so the Matrix timeline view draws them:
-/// each image becomes its own image row after the text (avatars and images
-/// are web media, fetched through the hidden client by `load_web_media`).
-/// ponytail: authors get a made-up `@discord_<id>:discord.com` user id,
-/// other attachments are links and there are no reactions; give Discord its
-/// own message type when those matter.
-fn discord_timeline(messages: aflos_discord::Messages) -> Vec<TimelineMessage> {
-    let mut timeline = Vec::new();
-    for m in messages.messages {
-        let Ok(sender) = OwnedUserId::try_from(format!("@discord_{}:discord.com", m.author_id)) else {
-            continue;
-        };
-        let row = |body: String, kind| TimelineMessage {
-            event_id: None,
-            sender: sender.clone(),
-            sender_name: m.author.clone(),
-            sender_avatar: m.avatar.clone().map(MediaRef::web),
-            sender_network: Network::Discord,
-            body,
-            kind,
-            reactions: Vec::new(),
-            timestamp_ms: m.timestamp_ms,
-            web_id: Some(m.id.clone()),
-            reply_to: None,
-            forwarded: false,
-        };
-        let body = if m.system { format!("{} {}", m.author, m.content) } else { m.content.clone() };
-        let body = body.trim().to_string();
-        let (images, files): (Vec<_>, Vec<_>) = m.attachments.iter().partition(|a| a.preview.is_some());
-        if !body.is_empty() || m.attachments.is_empty() {
-            timeline.push(row(body, if m.system { MessageKind::System } else { MessageKind::Text }));
-        }
-        // Videos, audio, documents: a card that opens the CDN URL in the browser.
-        for a in files {
-            let info = aflos_core::FileInfo {
-                media: MediaRef::web(a.url.clone()),
-                name: a.filename.clone(),
-                kind: file_kind(&a.filename).to_string(),
-                size: a.size,
-                duration: None,
-                waveform: Vec::new(),
-                thumbnail: None,
-            };
-            timeline.push(row(a.filename.clone(), MessageKind::File(info)));
-        }
-        for a in images {
-            let Some(preview) = a.preview.clone() else { continue };
-            let full = Some(MediaRef::web(a.url.clone()));
-            let info = aflos_core::ImageInfo { media: MediaRef::web(preview), width: a.width, height: a.height, size: a.size, full };
-            timeline.push(row(a.filename.clone(), MessageKind::Image(info)));
-        }
-    }
-    timeline
-}
-
-/// A label for an attachment, from its extension.
-fn file_kind(name: &str) -> &'static str {
-    match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
-        Some("mp4" | "mov" | "mkv" | "webm" | "avi") => "Video",
-        Some("mp3" | "ogg" | "opus" | "wav" | "m4a" | "flac") => "Audio",
-        Some("pdf") => "PDF",
-        Some("zip" | "rar" | "7z" | "gz") => "Archive",
-        _ => "File",
     }
 }
 
@@ -928,49 +820,6 @@ fn web_media_loaded(state: &mut App, url: String, bytes: Result<Vec<u8>, String>
         update(state, Message::ImageLoaded(url, bytes))
     } else {
         Task::none()
-    }
-}
-
-/// What changed between Discord snapshots that makes a sound or a notification:
-/// someone joining or leaving our voice channel, a call starting to ring us.
-fn discord_cues(state: &mut App, new: &aflos_discord::Snapshot) {
-    use sounds::Sound;
-    state.dc_ring_dismissed.retain(|id| new.ringing.iter().any(|r| &r.channel_id == id));
-    let Some(old) = &state.discord_state else { return };
-    for ring in new.ringing.iter().filter(|r| !old.ringing.contains(r)) {
-        notify("Discord call".into(), format!("{} is calling", ring.name));
-    }
-    // Only within the same live channel: joining or leaving it ourselves is quiet.
-    let (was, now) = (&old.voice, &new.voice);
-    if was.channel_id.is_none() || was.channel_id != now.channel_id || !was.connected() || !now.connected() {
-        return;
-    }
-    let me = new.me.as_ref().map(|m| m.id.as_str());
-    let others = |v: &aflos_discord::Voice| {
-        v.members.iter().filter(|m| Some(m.id.as_str()) != me).map(|m| m.id.clone()).collect::<std::collections::HashSet<_>>()
-    };
-    let (before, after) = (others(was), others(now));
-    if after.difference(&before).next().is_some() {
-        sounds::play(Sound::VoiceJoin, &state.sounds, speaker(state));
-    } else if before.difference(&after).next().is_some() {
-        sounds::play(Sound::VoiceLeave, &state.sounds, speaker(state));
-    }
-}
-
-/// Asks the hidden Discord client for the snapshot's pictures (server icons,
-/// DM and voice avatars) that aren't cached or loading.
-fn load_snapshot_media(session: &mut Session, snapshot: &aflos_discord::Snapshot, engine: &aflos_discord::Engine) {
-    let members = snapshot.guilds.iter().flat_map(|g| g.voice_channels.iter().flat_map(|c| &c.members));
-    let urls = snapshot
-        .guilds
-        .iter()
-        .filter_map(|g| g.icon.as_ref())
-        .chain(snapshot.dms.iter().filter_map(|d| d.avatar.as_ref()))
-        .chain(members.chain(&snapshot.voice.members).filter_map(|m| m.avatar.as_ref()));
-    for url in urls {
-        if wants(&mut session.avatars, cache::Kind::Avatar, url) {
-            engine.fetch_media(url);
-        }
     }
 }
 
@@ -1290,11 +1139,6 @@ enum Message {
     CloseRequested,
     /// The main window's raw id (its HWND on Windows), for the title bar.
     WindowReady(u64),
-    /// The native Discord sign-in form.
-    DcSignInLogin(String),
-    DcSignInPassword(String),
-    DcSignInCode(String),
-    DcSignInSubmit,
     RestoreFinished(Result<Arc<AflosClient>, String>),
     HomeserverChanged(String),
     UsernameChanged(String),
@@ -1371,22 +1215,14 @@ enum Message {
     },
     ReactionDone(Result<(), String>),
     OpenSettings(SettingsPage),
-    Discord(aflos_discord::Event),
     Mesh(mesh::Event),
     MeshForm(mesh_ui::Msg),
     MeshSpace(mesh_spaces::Msg),
     MeshCall(mesh_calls::Msg),
     Profile(profile_ui::Msg),
     Fx(fx_ui::Msg),
-    /// A Discord video setting: `camera` or `screen`, `height`, `fps` or
-    /// `bitrate`, and its value.
-    DcVideo(&'static str, &'static str, u64),
     /// The Hide my IP switch (SPEC-connection-privacy P6).
     MeshHideIp(bool),
-    /// Join a Discord voice channel, or call a Discord DM.
-    DiscordJoin(String),
-    /// Stop ringing for this Discord call here.
-    DiscordRingDismiss(String),
     SoundsEnabled(bool),
     SoundVolume(f32),
     /// The volume slider let go: save it.
@@ -1395,13 +1231,6 @@ enum Message {
     SoundPick(sounds::Sound),
     SoundPicked(sounds::Sound, Option<PathBuf>),
     SoundReset(sounds::Sound),
-    DiscordLeave,
-    /// Camera on or off in the Discord call.
-    ToggleVideo,
-    /// Share our screen in the Discord call, or stop.
-    ToggleScreenShare,
-    /// Watch (true) or stop watching someone's screen share, by their id.
-    WatchStream(String, bool),
     /// Drop video from cameras that stopped sending.
     VideoPrune,
     /// An integration started, or reported something.
@@ -1414,13 +1243,6 @@ enum Message {
     IntegrationCall(Network, integrations::calls::CallAct),
     /// The call's video fills the chat pane, or goes back above the chat.
     VideoBig(bool),
-    /// Show a Discord server (by id) from the hidden client.
-    GuildSelected(String),
-    /// The text chat of the Discord voice channel we're in, from anywhere:
-    /// its server in the channel pane, its messages in the chat pane.
-    DiscordVoiceChat,
-    /// Our DM with this Discord user (from a server's member list).
-    DiscordOpenDm(String),
     /// An Aflos Space on the rail (its ID).
     MeshSpaceSelected(String),
     /// Mutes or unmutes an Aflos Space (its ID), kept in config.toml.
@@ -1428,8 +1250,6 @@ enum Message {
     /// Expand or collapse a rail folder.
     ToggleFolder(Network),
     HomeFilter(Option<Network>),
-    /// Start the hidden Discord client with `discord_engine_command`.
-    StartDiscord,
     /// Accounts page: show this network (by registry id) in the setup panel.
     AccountsPick(&'static str),
     /// Open the Accounts page on a network (the top bar's status dots).
@@ -1477,7 +1297,8 @@ enum Message {
     OpenCreate,
     /// A "+" menu choice: closes the menu, then does these.
     Create(Vec<Message>),
-    OpenJoinServer,
+    /// Join by an invite link on an integration.
+    OpenJoinServer(Network),
     JoinServerLink(String),
     /// Open a link from a message in the default browser.
     OpenUrl(String),
@@ -1516,6 +1337,8 @@ enum Message {
     CloseLightbox,
     /// Open the new chat picker for an integration.
     NewChatOpen(Network),
+    /// Start a chat with someone on an integration (from its member list).
+    NewChatStartWith(Network, String),
     NewChatQuery(String),
     /// Open the chat with this contact id or phone number.
     NewChatStart(String),
@@ -1586,7 +1409,6 @@ fn boot() -> (App, Task<Message>) {
     let iced_theme = palette.to_iced_theme();
     let theme_files = theme::watched_files(&theme_choice, &theme_path());
 
-    let discord_native = discord_native();
     let mesh_node = mesh_node();
     let screen = Screen::Booting;
 
@@ -1606,18 +1428,8 @@ fn boot() -> (App, Task<Message>) {
         density: config.density.unwrap_or_default(),
         extras: config.extras,
         theme_reloaded: Local::now().format("%H:%M").to_string(),
-        discord_socket: discord_socket(&config),
-        discord_command: config.discord_engine_command.clone(),
-        discord_native,
-        discord_native_wrapper: config.discord_native_wrapper.clone().unwrap_or_default(),
-        dc_sign_in: accounts::DcSignIn::default(),
         sounds: config.sounds.clone(),
         ringer: None,
-        dc_ring_dismissed: Vec::new(),
-        discord: None,
-        discord_state: None,
-        login_qr: HashMap::new(),
-        discord_shown: None,
         linked: config.linked.clone(),
         sync_off: config.sync_off.clone(),
         accounts: accounts::Panel::default(),
@@ -1625,6 +1437,7 @@ fn boot() -> (App, Task<Message>) {
         video_big: false,
         integrations: integrations::Integrations::new(integrations::with_bundled(
             config.integrations.clone(),
+            config.discord_native_wrapper.as_deref().unwrap_or_default(),
         )),
         update: Updating::Idle,
         typed: None,
@@ -1658,55 +1471,9 @@ fn boot() -> (App, Task<Message>) {
     (app, Task::batch([task, open_window(), check]))
 }
 
-/// Starts the engine browser and its linked sites' tabs, where the native
-/// helpers don't replace them.
-fn start_engine() {
-    let config = theme::load_config(&config_path());
-    let discord_native = discord_native();
-    // Start the hidden Discord client (once) if it isn't running yet, unless the
-    // native helper has replaced it.
-    if discord_native.is_none()
-        && let (Some(socket), Some(cmd)) = (discord_socket(&config), &config.discord_engine_command)
-        && !aflos_discord::is_running(&socket)
-        && let Err(err) = run_command(cmd)
-    {
-        tracing::warn!("could not start the Discord engine ({cmd}): {err}");
-    }
-    // The engine command opens Discord's window only (Edge drops the other
-    // URL), so open each linked engine site's tab once the browser's up.
-    if let Some(socket) = discord_socket(&config) {
-        let sites: Vec<_> = config
-            .linked
-            .iter()
-            .filter_map(|id| aflos_core::networks::spec(id))
-            .filter(|spec| !(spec.id == "dc" && discord_native.is_some()))
-            .filter_map(|spec| Some((spec.engine?, spec.login_url?)))
-            .collect();
-        std::thread::spawn(move || {
-            if sites.is_empty() {
-                return;
-            }
-            for _ in 0..30 {
-                if aflos_discord::is_running(&socket) {
-                    // Let a browser that's just starting list its own tabs first.
-                    std::thread::sleep(std::time::Duration::from_secs(5));
-                    for (host, url) in sites {
-                        if let Err(err) = aflos_discord::open(&socket, host, url, false) {
-                            tracing::warn!("could not open {host} in the engine: {err}");
-                        }
-                    }
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-        });
-    }
-}
-
-/// Starts the app proper: the engine, the session, and Matrix in the
-/// background when it was signed in before.
+/// Starts the app proper: the session, and Matrix in the background when it
+/// was signed in before.
 fn start_app(state: &mut App) -> Task<Message> {
-    start_engine();
     enter_session(state);
     if !AflosClient::has_saved_session(&data_dir()) {
         return Task::none();
@@ -1748,12 +1515,6 @@ fn enter_session(state: &mut App) {
     session.mesh_id = state.mesh.my_id();
     session.paste_tip = paste_tip_due();
     state.screen = Screen::LoggedIn(session);
-    // Discord often connects before the session exists; catch up on its pictures.
-    if let (Screen::LoggedIn(session), Some(snapshot), Some(engine)) =
-        (&mut state.screen, &state.discord_state, &state.discord)
-    {
-        load_snapshot_media(session, snapshot, engine);
-    }
 }
 
 /// Matrix signed in (restored or just now): attach it to the session and
@@ -1894,7 +1655,6 @@ fn wanted_ring(state: &App) -> Option<sounds::Sound> {
         Screen::LoggedIn(session) => session.call.as_ref().map(|c| &c.state),
         _ => None,
     };
-    let discord = state.discord_state.as_ref().is_some_and(|d| d.ringing.iter().any(|r| !state.dc_ring_dismissed.contains(&r.channel_id)));
     let integration = integrations::calls::ring(&state.integrations);
     if let Some(mesh) = mesh_calls::ring(state) {
         Some(mesh)
@@ -1902,8 +1662,6 @@ fn wanted_ring(state: &App) -> Option<sounds::Sound> {
         Some(ring)
     } else if matrix == Some(&CallUiState::IncomingRinging) {
         Some(Sound::Ring(Network::Matrix))
-    } else if discord {
-        Some(Sound::Ring(Network::Discord))
     } else if matrix == Some(&CallUiState::OutgoingRinging) || integration.is_some() {
         Some(Sound::Ringback)
     } else {
@@ -1945,21 +1703,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             profile_ui::update(state, msg)
         }
         Message::Fx(msg) => fx_ui::update(state, msg),
-        Message::DcVideo(kind, field, value) => {
-            if let Screen::LoggedIn(session) = &mut state.screen {
-                session.dc_video_want[kind][field] = value.into();
-                let want = session.dc_video_want.clone();
-                if let Some(engine) = &state.discord {
-                    engine.video_quality(&want.to_string());
-                }
-                if let Err(err) =
-                    theme::update_config(&config_path(), move |c| c.discord_video = Some(want))
-                {
-                    tracing::warn!("config: {err}");
-                }
-            }
-            Task::none()
-        }
         Message::MeshHideIp(on) => {
             state.mesh.hide_ip = on;
             mesh_ui::HIDE_IP.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -2612,24 +2355,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 Message::CallActionFinished,
             )
         }
-        Message::ToggleVideo => {
-            if let (Some(engine), Some(snapshot)) = (&state.discord, &state.discord_state) {
-                engine.set_video(!snapshot.voice.self_video);
-            }
-            Task::none()
-        }
-        Message::ToggleScreenShare => {
-            if let (Some(engine), Some(snapshot)) = (&state.discord, &state.discord_state) {
-                engine.share_screen(!snapshot.voice.self_stream);
-            }
-            Task::none()
-        }
-        Message::WatchStream(owner, watch) => {
-            if let Some(engine) = &state.discord {
-                engine.watch_stream(&owner, watch);
-            }
-            Task::none()
-        }
         Message::VideoPrune => {
             state.video.retain(|id, tile| video_live(id, tile));
             if state.video.is_empty() {
@@ -2650,22 +2375,27 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::IntegrationSection(network, section) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.active_space = None;
-                session.active_guild = None;
                 session.active_mesh_space = None;
+                if session.show_members {
+                    let members = aflos_integration::Cmd::Members {
+                        section: section.clone(),
+                    };
+                    state.integrations.send(network, members);
+                }
                 session.active_section = Some((network, section));
             }
             Task::none()
         }
         // In Discord voice, mute/deafen act on that call.
-        Message::ToggleMute if in_discord_voice(state) => {
-            if let Some(engine) = &state.discord {
-                engine.toggle_mute();
+        Message::ToggleMute if integrations::calls::in_voice(state).is_some() => {
+            if let Some((network, _)) = integrations::calls::in_voice(state) {
+                integrations::calls::act(state, network, integrations::calls::CallAct::Mute);
             }
             Task::none()
         }
-        Message::ToggleDeafen if in_discord_voice(state) => {
-            if let Some(engine) = &state.discord {
-                engine.toggle_deaf();
+        Message::ToggleDeafen if integrations::calls::in_voice(state).is_some() => {
+            if let Some((network, _)) = integrations::calls::in_voice(state) {
+                integrations::calls::act(state, network, integrations::calls::CallAct::Deafen);
             }
             Task::none()
         }
@@ -2673,173 +2403,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::WindowReady(raw_id) => {
             titlebar::set_window(raw_id);
             titlebar::paint(&state.palette);
-            Task::none()
-        }
-        Message::DcSignInLogin(value) => {
-            state.dc_sign_in.login = value;
-            Task::none()
-        }
-        Message::DcSignInPassword(value) => {
-            state.dc_sign_in.password = value;
-            Task::none()
-        }
-        Message::DcSignInCode(value) => {
-            state.dc_sign_in.code = value;
-            Task::none()
-        }
-        Message::DcSignInSubmit => {
-            let f = &mut state.dc_sign_in;
-            if let Some(engine) = &state.discord {
-                if f.asking_code {
-                    engine.sign_in_code(f.code.trim());
-                } else {
-                    engine.sign_in(f.login.trim(), &f.password);
-                }
-                f.busy = true;
-                f.error = None;
-            }
-            Task::none()
-        }
-        Message::Discord(event) => {
-            match event {
-                aflos_discord::Event::SignIn(result) => {
-                    let f = &mut state.dc_sign_in;
-                    f.busy = false;
-                    match result {
-                        aflos_discord::SignIn::Code => {
-                            f.asking_code = true;
-                            return iced::widget::operation::focus(iced::widget::Id::new(accounts::DC_CODE));
-                        }
-                        aflos_discord::SignIn::Failed { error } => f.error = Some(error),
-                    }
-                }
-                aflos_discord::Event::Connected(engine) => {
-                    if let Screen::LoggedIn(session) = &state.screen
-                        && let Some(chat) = session.web_chat.as_ref().filter(|c| c.network == Network::Discord)
-                    {
-                        engine.open_channel(&chat.id);
-                    }
-                    if let Screen::LoggedIn(session) = &state.screen {
-                        engine.video_quality(&session.dc_video_want.to_string());
-                    }
-                    state.discord = Some(engine);
-                }
-                aflos_discord::Event::Snapshot(snapshot) => {
-                    if let Screen::LoggedIn(session) = &mut state.screen
-                        && let Some(engine) = &state.discord
-                    {
-                        load_snapshot_media(session, &snapshot, engine);
-                    }
-                    if snapshot.me.is_some() {
-                        // Signed in: forget the form, password included.
-                        state.dc_sign_in = accounts::DcSignIn::default();
-                        state.login_qr.remove("dc");
-                        accounts::remember_linked(state, Network::Discord);
-                    }
-                    discord_cues(state, &snapshot);
-                    let was_sharing = state.discord_state.as_ref().is_some_and(|s| s.voice.self_stream);
-                    let shared = snapshot.voice.self_stream && !was_sharing;
-                    state.discord_state = Some(snapshot);
-                    accounts::refresh_shown(state);
-                    // The share picker came up in the Discord window; once
-                    // something's picked, Aflos goes back in front of it.
-                    if shared {
-                        return iced::window::latest().and_then(iced::window::gain_focus);
-                    }
-                }
-                aflos_discord::Event::Qr(qr) => {
-                    state.login_qr.insert("dc", qr.into());
-                }
-                aflos_discord::Event::Video(aflos_discord::Video::Frame { id, local, width, height, rgba }) => {
-                    let frame = iced::widget::image::Handle::from_rgba(width, height, rgba);
-                    let label = discord_tile_label(state.discord_state.as_ref(), &id);
-                    state.video.insert(id, VideoTile { frame, local, at: std::time::Instant::now(), label });
-                }
-                aflos_discord::Event::Video(aflos_discord::Video::Ended { id }) => {
-                    state.video.remove(&id);
-                }
-                aflos_discord::Event::VideoQuality(used) => {
-                    if let Screen::LoggedIn(session) = &mut state.screen {
-                        session.dc_video_used = Some(used);
-                    }
-                }
-                aflos_discord::Event::Disconnected => {
-                    state.video.retain(|id, _| id.starts_with("wa-"));
-                    state.discord = None;
-                    state.discord_state = None;
-                    state.login_qr.remove("dc");
-                    accounts::refresh_shown(state);
-                }
-                aflos_discord::Event::Messages(messages) => {
-                    if let Screen::LoggedIn(session) = &mut state.screen
-                        && session
-                            .web_chat
-                            .as_ref()
-                            .is_some_and(|c| c.id == messages.channel_id)
-                    {
-                        let me = state
-                            .discord_state
-                            .as_ref()
-                            .and_then(|d| d.me.as_ref())
-                            .map(|u| u.id.clone());
-                        session.mesh_mine = messages
-                            .messages
-                            .iter()
-                            .filter(|m| Some(&m.author_id) == me.as_ref())
-                            .map(|m| m.id.clone())
-                            .collect();
-                        session.timeline = discord_timeline(messages);
-                        load_web_media(session, &clients!(state));
-                    }
-                }
-                aflos_discord::Event::Media { url, bytes } => return web_media_loaded(state, url, bytes),
-                aflos_discord::Event::Notify(n) => {
-                    let open = match &state.screen {
-                        Screen::LoggedIn(session) => session.web_chat.as_ref().is_some_and(|c| c.id == n.channel_id),
-                        _ => false,
-                    };
-                    if !(state.window_focused && open) {
-                        sounds::play(sounds::Sound::Message(Network::Discord), &state.sounds, speaker(state));
-                        notify(n.title, n.body);
-                    }
-                }
-                aflos_discord::Event::DmOpened { id, user } => {
-                    let guilds = state.discord_state.iter().flat_map(|d| &d.guilds);
-                    let rows = guilds.flat_map(|g| &g.member_list);
-                    let name = rows
-                        .filter(|r| r.id.as_deref() == Some(user.as_str()))
-                        .find_map(|r| r.name.clone())
-                        .unwrap_or_else(|| "DM".to_string());
-                    return update(
-                        state,
-                        Message::WebChatSelected(WebChat {
-                            network: Network::Discord,
-                            id,
-                            name,
-                            dm: true,
-                        }),
-                    );
-                }
-                aflos_discord::Event::Invite(result) => {
-                    if let Screen::LoggedIn(session) = &mut state.screen
-                        && let Some(dialog) = &mut session.join_server
-                    {
-                        use aflos_discord::Invite;
-                        dialog.busy = result == Invite::Waiting;
-                        dialog.note = Some(match result {
-                            Invite::Waiting => (
-                                "Discord wants a captcha. Finish it in the Discord window that just opened.".to_string(),
-                                false,
-                            ),
-                            Invite::Joined { guild } => (
-                                format!("✓ Joined {}.", guild.unwrap_or_else(|| "the server".to_string())),
-                                false,
-                            ),
-                            Invite::Failed { error } => (format!("✗ {error}"), true),
-                        });
-                    }
-                }
-            }
             Task::none()
         }
         Message::CheckUpdate(asked) => {
@@ -2898,13 +2461,16 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     .collect::<Vec<_>>(),
             )
         }
-        Message::OpenJoinServer => {
+        Message::OpenJoinServer(network) => {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
             session.create_menu = false;
             session.jump = None;
-            session.join_server = Some(JoinServer::default());
+            session.join_server = Some(JoinServer {
+                network,
+                ..JoinServer::default()
+            });
             iced::widget::operation::focus(iced::widget::Id::new(INVITE_INPUT))
         }
         Message::JoinServerLink(link) => {
@@ -2921,21 +2487,21 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && !dialog.busy
                 && !dialog.link.trim().is_empty()
             {
-                match &state.discord {
-                    Some(engine) => {
-                        engine.accept_invite(dialog.link.trim());
+                let join = aflos_integration::Cmd::JoinByLink {
+                    link: dialog.link.trim().to_owned(),
+                };
+                match state.integrations.send(dialog.network, join) {
+                    Some(id) => {
+                        dialog.waiting = Some(id);
                         dialog.busy = true;
                         dialog.note = None;
                     }
                     None => {
-                        dialog.note = Some(("✗ Aflos's Discord client isn't running; see the README.".to_string(), true));
+                        let name = dialog.network.spec().name;
+                        dialog.note = Some((format!("✗ {name} isn't running."), true));
                     }
                 }
             }
-            Task::none()
-        }
-        Message::DiscordRingDismiss(channel_id) => {
-            state.dc_ring_dismissed.push(channel_id);
             Task::none()
         }
         Message::SoundsEnabled(on) => {
@@ -2990,23 +2556,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             persist(|c| {
                 c.sounds.files.remove(&sound.key());
             });
-            Task::none()
-        }
-        Message::DiscordJoin(channel_id) => {
-            match &state.discord {
-                Some(engine) => engine.join(&channel_id),
-                None => {
-                    if let Screen::LoggedIn(session) = &mut state.screen {
-                        session.status = Some("Discord voice isn't running (open it with the headphones button).".to_string());
-                    }
-                }
-            }
-            Task::none()
-        }
-        Message::DiscordLeave => {
-            if let Some(engine) = &state.discord {
-                engine.leave();
-            }
             Task::none()
         }
         Message::ToggleMute => {
@@ -3296,6 +2845,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::ToggleMembers => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.show_members = !session.show_members;
+                if session.show_members
+                    && let Some((network, section)) = session.active_section.clone()
+                {
+                    state
+                        .integrations
+                        .send(network, aflos_integration::Cmd::Members { section });
+                }
             }
             Task::none()
         }
@@ -3341,7 +2897,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::SpaceSelected(space) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.active_space = space;
-                session.active_guild = None;
                 session.active_mesh_space = None;
                 session.active_section = None;
                 session.focused = Pane::Channels;
@@ -3353,50 +2908,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Some(group) = session.groups.get(n)
             {
                 session.active_space = group.id().cloned();
-                session.active_guild = None;
-                session.active_mesh_space = None;
-                session.active_section = None;
-                session.focused = Pane::Channels;
-            }
-            Task::none()
-        }
-        Message::DiscordVoiceChat => {
-            let voice = state.discord_state.as_ref().map(|d| &d.voice);
-            let Some((channel, name)) = voice.and_then(|v| {
-                Some((
-                    v.channel_id.clone()?,
-                    v.channel_name.clone().unwrap_or_default(),
-                ))
-            }) else {
-                return Task::none();
-            };
-            let guild = voice.and_then(|v| v.guild_id.clone());
-            let chat = WebChat {
-                network: Network::Discord,
-                id: channel,
-                name,
-                dm: guild.is_none(),
-            };
-            let shown = match guild {
-                Some(g) => update(state, Message::GuildSelected(g)),
-                None => Task::none(),
-            };
-            Task::batch([shown, update(state, Message::WebChatSelected(chat))])
-        }
-        Message::DiscordOpenDm(user) => {
-            if let Some(engine) = &state.discord {
-                engine.open_dm(&user);
-            }
-            Task::none()
-        }
-        Message::GuildSelected(guild) => {
-            // Its member list, for the pane beside its channels.
-            if let Some(engine) = &state.discord {
-                engine.members(&guild);
-            }
-            if let Screen::LoggedIn(session) = &mut state.screen {
-                session.active_space = None;
-                session.active_guild = Some(guild);
                 session.active_mesh_space = None;
                 session.active_section = None;
                 session.focused = Pane::Channels;
@@ -3406,7 +2917,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::MeshSpaceSelected(space) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.active_space = None;
-                session.active_guild = None;
                 session.active_section = None;
                 session.active_mesh_space = Some(space);
                 session.focused = Pane::Channels;
@@ -3467,15 +2977,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.show_settings = false;
             focus_composer()
         }
-        Message::StartDiscord => {
-            if let Some(cmd) = &state.discord_command
-                && let Err(err) = run_command(cmd)
-                && let Screen::LoggedIn(session) = &mut state.screen
-            {
-                session.status = Some(format!("Couldn't start Discord: {err}"));
-            }
-            Task::none()
-        }
         Message::AccountsOpen(id) => {
             let task = update(state, Message::OpenSettings(SettingsPage::Accounts));
             Task::batch([task, update(state, Message::AccountsPick(id))])
@@ -3523,11 +3024,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             persist(|c| c.linked = linked);
             match network {
                 Network::Matrix => return update(state, Message::LogOut),
-                Network::Discord => {
-                    if let Some(engine) = &state.discord {
-                        engine.sign_out();
-                    }
-                }
+                // Bridged into Matrix: nothing of its own to sign out of.
+                Network::Discord => {}
                 Network::Integration(_) => {
                     state
                         .integrations
@@ -3547,7 +3045,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             let off = state.sync_off.clone();
             persist(|c| c.sync_off = off);
-            accounts::refresh_shown(state);
             Task::none()
         }
         Message::OpenJump => {
@@ -3583,7 +3080,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return Task::none();
             };
             session.jump = None;
-            session.active_guild = None;
             session.active_mesh_space = None;
             session.active_section = None;
             if session.groups.iter().any(|g| g.id() == Some(&room_id)) {
@@ -3921,6 +3417,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::NewChatStartWith(network, who) => {
+            state
+                .integrations
+                .send(network, aflos_integration::Cmd::StartChat { who });
+            Task::none()
+        }
         Message::NewChatOpen(network) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.new_chat = Some(NewChat {
@@ -4090,11 +3592,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.selected_room = None;
             session.show_settings = false;
             session.add_friend = None;
-            (
-                session.active_space,
-                session.active_guild,
-                session.active_mesh_space,
-            ) = (None, None, None);
+            (session.active_space, session.active_mesh_space) = (None, None);
             session.active_section = None;
             session.focused = Pane::Chat;
             if tab == mesh_ui::Tab::Add {
@@ -4193,7 +3691,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 Ok(room_id) => {
                     session.add_friend = None;
                     session.active_space = None;
-                    session.active_guild = None;
                     session.active_mesh_space = None;
                     session.active_section = None;
                     let Some(client) = session.client.clone() else { return Task::none() };
@@ -4327,13 +3824,7 @@ fn subscription(state: &App) -> Subscription<Message> {
             Some(exe) => Subscription::run_with(exe.clone(), mesh_events),
             None => Subscription::none(),
         },
-        // The other networks start once Aflos is open.
-        match (&state.discord_native, &state.discord_socket) {
-            _ if !mesh_ui::started(state) => Subscription::none(),
-            (Some(exe), _) => Subscription::run_with((exe.clone(), state.discord_native_wrapper.clone()), discord_native_events),
-            (None, Some(socket)) => Subscription::run_with(socket.clone(), discord_events),
-            (None, None) => Subscription::none(),
-        },
+        // Integrations start once Aflos is open.
         if mesh_ui::started(state) {
             integrations::subscription(state)
         } else {
@@ -4612,37 +4103,6 @@ fn notify(title: String, body: String) {
     });
 }
 
-/// Where Aflos finds the hidden Discord client: the config, else the
-/// launcher's default socket on Linux, or Edge's DevTools port on Windows.
-fn discord_socket(config: &theme::Config) -> Option<PathBuf> {
-    config.discord_engine_socket.as_ref().map(PathBuf::from).or_else(|| {
-        if cfg!(windows) {
-            Some(PathBuf::from("127.0.0.1:9222"))
-        } else {
-            std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("discord-engine.sock"))
-        }
-    })
-}
-
-fn in_discord_voice(state: &App) -> bool {
-    state.discord_state.as_ref().is_some_and(|s| s.voice.connected())
-}
-
-/// Streams the hidden Discord client's events (reconnecting by itself).
-fn discord_events(socket: &PathBuf) -> impl iced::futures::Stream<Item = Message> + use<> {
-    let socket = socket.clone();
-    iced::stream::channel(64, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
-        use iced::futures::SinkExt;
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(aflos_discord::run(socket, tx));
-        while let Some(event) = rx.recv().await {
-            if output.send(Message::Discord(event)).await.is_err() {
-                break;
-            }
-        }
-    })
-}
-
 
 
 /// `mesh-node` next to Aflos's own binary, if it was installed with it.
@@ -4660,27 +4120,6 @@ fn mesh_events(exe: &PathBuf) -> impl iced::futures::Stream<Item = Message> + us
         tokio::spawn(mesh::run(exe, mesh_ui::node_args, data_dir().join("node"), tx));
         while let Some(event) = rx.recv().await {
             if output.send(Message::Mesh(event)).await.is_err() {
-                break;
-            }
-        }
-    })
-}
-
-/// `aflos-dc` next to Aflos's own binary, if it was installed with it.
-fn discord_native() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.with_file_name(if cfg!(windows) { "aflos-dc.exe" } else { "aflos-dc" });
-    exe.is_file().then_some(exe)
-}
-
-/// Streams the native Discord helper's events (restarting it by itself).
-fn discord_native_events((exe, wrapper): &(PathBuf, Vec<String>)) -> impl iced::futures::Stream<Item = Message> + use<> {
-    let (exe, wrapper) = (exe.clone(), wrapper.clone());
-    iced::stream::channel(64, async move |mut output: iced::futures::channel::mpsc::Sender<Message>| {
-        use iced::futures::SinkExt;
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(aflos_discord::run_native(exe, wrapper, data_dir().join("discord"), tx));
-        while let Some(event) = rx.recv().await {
-            if output.send(Message::Discord(event)).await.is_err() {
                 break;
             }
         }
@@ -4747,14 +4186,20 @@ fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
                 }),
         );
     }
-    if let Some(d) = accounts::shown_discord(state) {
-        hits.extend(d.dms.iter().map(|dm| JumpHit {
-            icon: "@",
-            label: dm.name.clone(),
-            tag: Network::Discord.tag(),
-            go: Message::WebChatSelected(WebChat { network: Network::Discord, id: dm.id.clone(), name: dm.name.clone(), dm: true }),
-        }));
-        hits.extend(d.guilds.iter().map(|g| JumpHit { icon: "◆", label: g.name.clone(), tag: Network::Discord.tag(), go: Message::GuildSelected(g.id.clone()) }));
+    // Integrations' sections (a server, its groups), to open their pane.
+    for (_, live, network) in state.integrations.ready() {
+        hits.extend(
+            live.chats
+                .sections
+                .iter()
+                .filter(|s| !s.home)
+                .map(|s| JumpHit {
+                    icon: "◆",
+                    label: s.name.clone(),
+                    tag: network.tag(),
+                    go: Message::IntegrationSection(network, s.id.clone()),
+                }),
+        );
     }
     hits.retain(|h| h.label.to_lowercase().contains(&query));
     hits.sort_by_key(|h| !h.label.to_lowercase().starts_with(&query));
@@ -4829,12 +4274,10 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let panes: Element<'_, Message> = if session.show_settings {
             settings_shell(session, state, size.width)
         } else {
-            // What the Accounts sync switches leave in.
-            let discord = accounts::shown_discord(state);
-            let rail = rail_view(session, state, discord, p, l, x.show_network_tags);
+            let rail = rail_view(session, state, p, l, x.show_network_tags);
             let mut panes = row![
                 tile(session, Pane::Rail, rail, 64.0 + 2.0 * l.border_size, p, l, x),
-                tile(session, Pane::Channels, channel_pane(session, discord, state, p, l), 248.0, p, l, x),
+                tile(session, Pane::Channels, channel_pane(session, state, p, l), 248.0, p, l, x),
                 tile(session, Pane::Chat, chat_pane(session, state), 0.0, p, l, x),
             ]
             .spacing(l.gaps_out)
@@ -4842,10 +4285,12 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             if session.show_members && session.selected_room.is_some() && wide {
                 let members = member_pane(session, p, x.show_network_tags);
                 panes = panes.push(tile(session, Pane::Members, members, 236.0, p, l, x));
-            } else if let Some(guild) = active_guild(session, discord)
-                .filter(|g| session.show_members && wide && !g.member_list.is_empty())
+            } else if let Some(members) = session
+                .active_section
+                .as_ref()
+                .filter(|_| session.show_members && wide)
+                .and_then(|(n, s)| integrations::panes::members(session, state, *n, s, p, l))
             {
-                let members = discord_members_pane(session, guild, p, l);
                 panes = panes.push(tile(session, Pane::Members, members, 236.0, p, l, x));
             }
             panes.into()
@@ -4862,12 +4307,10 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         });
         let guild = if let Some(name) = section {
             Some(name)
-        } else if let Some(space) = mesh_space {
-            Some(space.name.as_str())
         } else {
-            active_guild(session, state.discord_state.as_ref()).map(|g| g.name.as_str())
+            mesh_space.map(|space| space.name.as_str())
         };
-        let shell = column![top_bar(session, guild, accounts::link(state, Network::Discord), integrations::links(state), p, l, x.translucent_panes), panes]
+        let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
         if let Some((shown, full)) = &session.lightbox {
@@ -4875,7 +4318,7 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         } else if let Some(dialog) = &session.add_friend {
             stack![shell, add_friend_view(session, dialog, p, l)].into()
         } else if let Some(dialog) = &session.join_server {
-            stack![shell, join_server_view(dialog, state.discord.is_some(), p, l)].into()
+            stack![shell, join_server_view(dialog, true, p, l)].into()
         } else if session.create_menu {
             stack![shell, create_view(session, state, p, l)].into()
         } else if session.jump.is_some() {
@@ -5168,16 +4611,6 @@ fn active_group(session: &Session) -> Option<&SpaceGroup> {
         .find(|g| g.id() == session.active_space.as_ref())
 }
 
-fn active_guild<'a>(session: &Session, discord: Option<&'a aflos_discord::Snapshot>) -> Option<&'a aflos_discord::Guild> {
-    let id = session.active_guild.as_deref()?;
-    discord?.guilds.iter().find(|g| g.id == id)
-}
-
-/// The Discord server a bridged space stands for, from its portals.
-fn guild_of(group: &SpaceGroup) -> Option<String> {
-    group.rooms.iter().find_map(|r| r.bridged.as_ref()?.guild_id.clone())
-}
-
 /// Two-letter tile label: initials of the first two words, or the first two letters.
 fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
@@ -5228,7 +4661,6 @@ fn room_label(room: &RoomSummary) -> String {
 fn top_bar<'a>(
     session: &'a Session,
     guild: Option<&str>,
-    discord: accounts::Link,
     integrations: Vec<(Network, accounts::Link)>,
     p: &theme::Palette,
     l: &theme::Layout,
@@ -5268,18 +4700,11 @@ fn top_bar<'a>(
         Health::On
     });
     chips = chips.push(connection_chip(Network::Matrix, mx, p));
-    // Discord: bridge (text in Matrix) + the hidden client (voice, servers).
-    let bridge = session.rooms.iter().any(|r| r.network == Network::Discord);
     let health = |link: &accounts::Link| match link {
         accounts::Link::Linked { .. } => Health::On,
         accounts::Link::SignedOut | accounts::Link::Connecting => Health::Partial,
         accounts::Link::Offline => Health::Off,
     };
-    let dc = match (bridge, health(&discord)) {
-        (false, Health::On) | (true, Health::Off) => Health::Partial,
-        (_, h) => h,
-    };
-    chips = chips.push(connection_chip(Network::Discord, dc, p));
     for (network, link) in &integrations {
         chips = chips.push(connection_chip(*network, health(link), p));
     }
@@ -5390,20 +4815,17 @@ fn connection_chip<'a>(
 fn rail_view<'a>(
     session: &'a Session,
     state: &'a App,
-    discord: Option<&'a aflos_discord::Snapshot>,
     p: &theme::Palette,
     l: &theme::Layout,
     tags: bool,
 ) -> Element<'a, Message> {
     // Home holds the DMs, so its badge counts their unread messages (muted chats left out).
     let home_unread: u64 = session.rooms.iter().filter(|r| r.is_direct).map(|r| r.unread_notifications).sum::<u64>()
-        + discord.map(|d| d.dms.iter().map(|dm| dm.mentions).sum()).unwrap_or(0)
         + integrations::home_unread(state);
     let home = rail_badge(
         rail_tile(
             ui::icon(ui::Icon::Home, 20.0, p.text_bright()),
             session.active_space.is_none()
-                && session.active_guild.is_none()
                 && session.active_mesh_space.is_none()
                 && session.active_section.is_none(),
             Some(Message::SpaceSelected(None)),
@@ -5413,58 +4835,12 @@ fn rail_view<'a>(
         home_unread,
         p,
     );
-    let guilds = discord.map(|d| d.guilds.as_slice()).unwrap_or_default();
-    let mut dc: Vec<Element<'a, Message>> = guilds
-        .iter()
-        .map(|guild| {
-            let active = session.active_guild.as_deref() == Some(guild.id.as_str());
-            let face: Element<'_, Message> = match web_picture(session, guild.icon.as_deref()) {
-                Some(handle) => iced::widget::image(handle.clone())
-                    .width(40)
-                    .height(40)
-                    .border_radius((l.rounding - 2.0).max(0.0))
-                    .content_fit(iced::ContentFit::Cover)
-                    .into(),
-                None => ui::mono_bold(
-                    initials(&guild.name),
-                    13.0,
-                    if active { p.text_bright() } else { p.text() },
-                )
-                .into(),
-            };
-            // Its mentions of us, as Discord's red badge.
-            let tile = rail_tile(
-                face,
-                active,
-                Some(Message::GuildSelected(guild.id.clone())),
-                p,
-                l,
-            );
-            iced::widget::tooltip(
-                rail_badge(tile, guild_mentions(guild), p),
-                container(text(&guild.name).size(12).color(p.text())).padding([4, 8]),
-                iced::widget::tooltip::Position::Right,
-            )
-            .into()
-        })
-        .collect();
-    if discord.is_none() && state.discord_command.is_some() {
-        dc.push(
-            iced::widget::tooltip(
-                rail_tile(ui::icon(ui::Icon::Discord, 20.0, p.text_muted()), false, Some(Message::StartDiscord), p, l),
-                container(text("Discord isn't running. Click to start it.").size(12).color(p.text())).padding([4, 8]),
-                iced::widget::tooltip::Position::Right,
-            )
-            .into(),
-        );
-    }
-    // Bridged spaces only for servers the client doesn't list (it isn't
-    // running, say), and never the bridge's own empty spaces.
+    // Discord spaces bridged into Matrix (never the bridge's own empty ones).
+    let mut dc = Vec::new();
     let mut mx = Vec::new();
     for (index, group) in session.groups.iter().enumerate().skip(1) {
         if group.network() == Network::Discord {
-            let listed = guild_of(group).is_some_and(|id| guilds.iter().any(|g| g.id == id));
-            if !group.rooms.is_empty() && !listed {
+            if !group.rooms.is_empty() {
                 dc.push(space_tile(session, index, group, p, l, tags));
             }
         } else {
@@ -5474,10 +4850,9 @@ fn rail_view<'a>(
     let mut folders = column![].spacing(8).align_x(iced::Alignment::Center);
     let ms = mesh_spaces::rail_tiles(session, &state.mesh, p, l);
     // A closed folder still shows its count, so a mention is never hidden.
-    let dc_count = guilds.iter().map(guild_mentions).sum();
     for (network, tiles, count) in [
         (Network::Mesh, ms, 0),
-        (Network::Discord, dc, dc_count),
+        (Network::Discord, dc, 0),
         (Network::Matrix, mx, 0),
     ] {
         if !tiles.is_empty() {
@@ -5498,7 +4873,7 @@ fn rail_view<'a>(
             .active_section
             .as_ref()
             .map(|(n, s)| (*n, s.as_str()));
-        let tiles = integrations::rail_tiles(active, live, network, p, l);
+        let tiles = integrations::rail_tiles(session, active, live, network, p, l);
         let open = !session.folders_closed.contains(&network);
         let icon = integrations::logo(live, 22.0, net_color(network, p));
         let folder = rail_folder(network, icon, open, tiles, p, l);
@@ -5553,11 +4928,6 @@ fn rail_badge<'a>(tile: Element<'a, Message>, count: u64, p: &theme::Palette) ->
         container(badge).width(52).height(50).align_x(iced::Alignment::End).align_y(iced::Alignment::End),
     ]
     .into()
-}
-
-/// A Discord server's unread mentions of us, over its text channels.
-fn guild_mentions(guild: &aflos_discord::Guild) -> u64 {
-    guild.text_channels.iter().map(|c| c.mentions).sum()
 }
 
 /// Each built-in rail folder's place in `folders_open` (integrations'
@@ -5691,7 +5061,6 @@ fn rail_tile<'a>(
 
 fn channel_pane<'a>(
     session: &'a Session,
-    discord: Option<&'a aflos_discord::Snapshot>,
     state: &'a App,
     p: &'a theme::Palette,
     l: &theme::Layout,
@@ -5699,14 +5068,11 @@ fn channel_pane<'a>(
     if let Some((network, section)) = &session.active_section {
         return integrations::panes::section_pane(session, state, *network, section, p, l);
     }
-    if session.active_guild.is_some() {
-        return guild_pane(session, discord, p, l);
-    }
     if session.active_mesh_space.is_some() {
         return mesh_spaces::pane(
             session,
             &state.mesh,
-            user_panel(session, discord.map(|d| &d.voice), p, l),
+            user_panel(session, integrations::calls::in_voice(state), p, l),
             p,
             l,
         );
@@ -5803,13 +5169,7 @@ fn channel_pane<'a>(
             .partition(|r| r.is_direct);
         [("Direct messages", directs), ("Rooms", others)]
     };
-    // With the hidden client running, Discord DMs come from it (no bridge in
-    // the way) and the bridged copies of them are left out.
     let shows = |network| home && session.home_filter.is_none_or(|n| n == network);
-    let discord_dms = match discord {
-        Some(d) if shows(Network::Discord) => d.dms.as_slice(),
-        _ => &[],
-    };
     // Archived chats: one row at the top that opens them, like WhatsApp's.
     for row in integrations::panes::archived(session, state, shows, p, l) {
         list = list.push(row);
@@ -5818,17 +5178,12 @@ fn channel_pane<'a>(
         let dm_section = home && label == "Direct messages";
         let mut rows: Vec<(u64, Element<'a, Message>)> = rooms
             .into_iter()
-            .filter(|r| !(dm_section && discord.is_some() && r.bridged.as_ref().is_some_and(|b| b.guild_id.is_none())))
             .map(|room| {
                 let selected = session.selected_room.as_ref() == Some(&room.id);
                 (room.last_activity_ms.unwrap_or(0), channel_row(room, &session.avatars, selected, p, l))
             })
             .collect();
         if dm_section {
-            rows.extend(discord_dms.iter().map(|dm| {
-                let open = WebChat { network: Network::Discord, id: dm.id.clone(), name: dm.name.clone(), dm: true };
-                (dm.last_ms, web_chat_row(session, open, dm.avatar.as_deref(), dm.unread, dm.mentions, p, l))
-            }));
             // Aflos's own chats, 1:1 and groups (SPEC-dm).
             if shows(Network::Mesh) {
                 for chat in &state.mesh.chats {
@@ -5848,17 +5203,6 @@ fn channel_pane<'a>(
         }
     }
 
-    // A bridged server's voice channels, from the hidden client. (Servers it
-    // lists get their own rail tile and guild_pane instead.)
-    if let Some(discord) = discord
-        && let Some(guild) = group
-            .filter(|g| g.space.is_some())
-            .and_then(guild_of)
-            .and_then(|id| discord.guilds.iter().find(|x| x.id == id))
-    {
-        list = list.push(voice_channels(session, guild, discord.voice.channel_id.as_deref(), p, l));
-    }
-
     if let Some(space) = group.and_then(|g| g.space.as_ref()).filter(|s| s.is_invite) {
         list = column![invite_card(space, p, l)].padding([10, 8]).push(list);
     }
@@ -5867,210 +5211,11 @@ fn channel_pane<'a>(
         ui::hline(p),
         scrollable(list).height(Length::Fill),
         ui::hline(p),
-        user_panel(session, discord.map(|d| &d.voice), p, l),
+        user_panel(session, integrations::calls::in_voice(state), p, l),
     ]
     .into()
 }
 
-/// A server's voice channels: click to join; who's in each, lit while talking.
-fn voice_channels<'a>(
-    session: &'a Session,
-    guild: &'a aflos_discord::Guild,
-    current: Option<&str>,
-    p: &theme::Palette,
-    l: &theme::Layout,
-) -> Element<'a, Message> {
-    let mut col = column![ui::section("voice", p)].spacing(2);
-    for channel in &guild.voice_channels {
-        col = col.push(voice_channel(session, channel, current, p, l));
-    }
-    col.into()
-}
-
-/// One voice channel row (click to join), with who's in it under it.
-/// A channel we can't see into or join: its name dimmed, a lock, and no
-/// click (Discord shows these the same way).
-fn locked_row<'a>(name: &str, icon: ui::Icon, p: &theme::Palette) -> Element<'a, Message> {
-    let tip = iced::widget::tooltip(
-        row![
-            ui::icon(icon, 14.0, p.text_muted()),
-            ui::sans(name.to_string(), 14.0, Weight::Normal, p.text_muted()).width(Length::Fill),
-            ui::mono("🔒", 11.0, p.text_muted()),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center),
-        container(text("You don't have access to this channel").size(12)).padding([4, 8]),
-        iced::widget::tooltip::Position::Right,
-    );
-    container(tip)
-        .padding(iced::Padding {
-            top: 6.0,
-            right: 8.0,
-            bottom: 6.0,
-            left: 10.0,
-        })
-        .into()
-}
-
-fn voice_channel<'a>(
-    session: &'a Session,
-    channel: &'a aflos_discord::VoiceChannel,
-    current: Option<&str>,
-    p: &theme::Palette,
-    l: &theme::Layout,
-) -> Element<'a, Message> {
-    if channel.locked {
-        return locked_row(&channel.name, ui::Icon::Voice, p);
-    }
-    let here = current == Some(channel.id.as_str());
-    let color = if here { p.success() } else { p.text() };
-    let mut line = row![
-        ui::icon(ui::Icon::Voice, 15.0, color),
-        ui::sans(&channel.name, 14.0, if here { Weight::Semibold } else { Weight::Normal }, color).width(Length::Fill),
-    ]
-    .spacing(8)
-    .align_y(iced::Alignment::Center);
-    if here {
-        line = line.push(ui::mono("connected", 10.0, p.success()));
-    }
-    // The one we're in opens its text chat, as Discord's does.
-    let press = if here {
-        Message::DiscordVoiceChat
-    } else {
-        Message::DiscordJoin(channel.id.clone())
-    };
-    let mut col = column![ui::row_button(line, press, here, p, l)].spacing(2);
-    for member in &channel.members {
-        col = col.push(container(voice_member(member, web_picture(session, member.avatar.as_deref()), 22.0, p)).padding(iced::Padding { left: 30.0, ..iced::Padding::ZERO }));
-    }
-    col.into()
-}
-
-
-fn guild_pane<'a>(
-    session: &'a Session,
-    discord: Option<&'a aflos_discord::Snapshot>,
-    p: &'a theme::Palette,
-    l: &theme::Layout,
-) -> Element<'a, Message> {
-    let footer = user_panel(session, discord.map(|d| &d.voice), p, l);
-    let Some(guild) = active_guild(session, discord) else {
-        let body = container(
-            text("Discord isn't running, or you left this server.")
-                .size(13)
-                .color(p.text_muted()),
-        )
-        .padding(14)
-        .height(Length::Fill);
-        return column![body, ui::hline(p), footer].into();
-    };
-    let header = column![
-        ui::sans(&guild.name, 15.0, Weight::Semibold, p.text_bright()),
-        ui::mono(
-            format!(
-                "{} channels",
-                guild.text_channels.len() + guild.voice_channels.len()
-            ),
-            11.0,
-            p.text_muted()
-        ),
-        row![
-            ui::mono(Network::Discord.tag(), 11.0, net_color(Network::Discord, p)),
-            ui::mono("from your Discord account", 11.0, p.text_muted())
-        ]
-        .spacing(6),
-    ]
-    .spacing(4)
-    .padding(iced::Padding {
-        top: 14.0,
-        right: 14.0,
-        bottom: 10.0,
-        left: 14.0,
-    });
-
-    // Categories in the order Discord lists them; uncategorised first.
-    let mut categories: Vec<Option<&str>> = Vec::new();
-    let in_order = guild.text_channels.iter().map(|c| c.category.as_deref());
-    for category in in_order.chain(guild.voice_channels.iter().map(|c| c.category.as_deref())) {
-        if !categories.contains(&category) {
-            categories.push(category);
-        }
-    }
-    categories.sort_by_key(|c| c.is_some());
-
-    let current = discord.and_then(|d| d.voice.channel_id.as_deref());
-    let mut list = column![].spacing(2).padding([10, 8]);
-    for category in categories {
-        if let Some(name) = category {
-            list = list.push(ui::section(name, p));
-        }
-        for channel in guild
-            .text_channels
-            .iter()
-            .filter(|c| c.category.as_deref() == category)
-        {
-            if channel.locked {
-                list = list.push(locked_row(&channel.name, ui::Icon::Hash, p));
-                continue;
-            }
-            let open = WebChat {
-                network: Network::Discord,
-                id: channel.id.clone(),
-                name: channel.name.clone(),
-                dm: false,
-            };
-            list = list.push(web_chat_row(
-                session,
-                open,
-                None,
-                channel.unread,
-                channel.mentions,
-                p,
-                l,
-            ));
-        }
-        for channel in guild
-            .voice_channels
-            .iter()
-            .filter(|c| c.category.as_deref() == category)
-        {
-            list = list.push(voice_channel(session, channel, current, p, l));
-        }
-    }
-    column![
-        header,
-        ui::hline(p),
-        scrollable(list).height(Length::Fill),
-        ui::hline(p),
-        footer
-    ]
-    .into()
-}
-
-/// Someone in a Discord call: avatar (ringed while talking), name, mute/deaf.
-fn voice_member<'a>(
-    member: &'a aflos_discord::Member,
-    picture: Option<&iced::widget::image::Handle>,
-    size: f32,
-    p: &theme::Palette,
-) -> Element<'a, Message> {
-    let ring = if member.speaking { p.success() } else { iced::Color::TRANSPARENT };
-    let face = container(ui::avatar(&member.name, picture, size, net_color(Network::Discord, p), p, None))
-        .padding(2)
-        .style(move |_| container::Style {
-            border: iced::border::rounded(size).color(ring).width(2),
-            ..container::Style::default()
-        });
-    let mut line = row![face, text(&member.name).size(13).color(p.text()).width(Length::Fill)]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-    if member.deaf {
-        line = line.push(ui::icon(ui::Icon::HeadphoneOff, 13.0, p.danger()));
-    } else if member.mute {
-        line = line.push(ui::icon(ui::Icon::MicOff, 13.0, p.danger()));
-    }
-    line.into()
-}
 
 /// A Discord text channel or DM row (from the hidden client), drawn like
 /// `channel_row`; click to read it in the chat pane.
@@ -6157,7 +5302,7 @@ fn channel_row<'a>(
 /// (and hang up while in a call).
 fn user_panel<'a>(
     session: &'a Session,
-    discord: Option<&aflos_discord::Voice>,
+    voice: Option<(Network, &aflos_integration::Voice)>,
     p: &theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
@@ -6166,14 +5311,13 @@ fn user_panel<'a>(
         .as_ref()
         .map(|me| (me.display_name.clone(), me.user_id.to_string()))
         .unwrap_or_else(|| (session.mesh_name.clone().unwrap_or_else(|| "…".to_string()), String::new()));
-    // In Discord voice, the buttons drive that call; otherwise Matrix calls.
-    let discord = discord.filter(|v| v.connected());
-    let (muted, deafened) = match discord {
-        Some(v) => (v.self_mute, v.self_deaf),
+    // In an integration's voice room, the buttons drive that; otherwise Matrix calls.
+    let (muted, deafened) = match voice {
+        Some((_, v)) => (v.muted, v.deafened),
         None => (session.self_muted, session.self_deafened),
     };
-    let sub = match (discord, &session.call) {
-        (Some(v), _) => ui::mono(format!("dc voice · {}", v.channel_name.as_deref().unwrap_or("call")), 10.0, p.success()),
+    let sub = match (voice, &session.call) {
+        (Some((n, v)), _) => ui::mono(format!("{} voice · {}", n.tag(), v.room_name), 10.0, p.success()),
         (None, Some(call)) => ui::mono(call.state.label(), 10.0, p.accent()),
         (None, None) => ui::mono(mxid, 10.0, p.text_muted()),
     };
@@ -6195,8 +5339,9 @@ fn user_panel<'a>(
         ),
     ]
     .spacing(2);
-    if discord.is_some() {
-        controls = controls.push(ui::icon_button(ui::Icon::PhoneOff, Some(Message::DiscordLeave), true, p, l));
+    if let Some((network, _)) = voice {
+        let leave = Message::IntegrationCall(network, integrations::calls::CallAct::Leave);
+        controls = controls.push(ui::icon_button(ui::Icon::PhoneOff, Some(leave), true, p, l));
     } else if session.call.is_some() {
         controls = controls.push(ui::icon_button(ui::Icon::PhoneOff, Some(Message::HangUp), true, p, l));
     }
@@ -6257,18 +5402,6 @@ fn user_panel<'a>(
     .into()
 }
 
-/// Who's typing in a Discord DM or channel, from the client's snapshot.
-fn discord_typing<'a>(state: &'a App, id: &str) -> &'a [String] {
-    let Some(d) = &state.discord_state else {
-        return &[];
-    };
-    let dm = d.dms.iter().find(|dm| dm.id == id).map(|dm| &dm.typing);
-    let channels = d.guilds.iter().flat_map(|g| &g.text_channels);
-    dm.or_else(|| channels.filter(|c| c.id == id).map(|c| &c.typing).next())
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-}
-
 /// A 1:1 chat's "online" / "last seen 14:02" line (and whether they're online).
 fn web_presence(state: &App, chat: &WebChat) -> Option<(String, bool)> {
     if !chat.dm {
@@ -6288,14 +5421,6 @@ fn web_presence(state: &App, chat: &WebChat) -> Option<(String, bool)> {
             }
             "online".to_string()
         }
-        Network::Discord => state
-            .discord_state
-            .as_ref()?
-            .dms
-            .iter()
-            .find(|dm| dm.id == chat.id)?
-            .status
-            .clone()?,
         Network::Integration(_) => integrations::chat(state, chat.network, &chat.id)?.status.clone()?,
         Network::Mesh => {
             let members = &state.mesh.chats.iter().find(|c| c.id == chat.id)?.members;
@@ -6308,7 +5433,7 @@ fn web_presence(state: &App, chat: &WebChat) -> Option<(String, bool)> {
                 .presence
                 .clone()
         }
-        Network::Matrix => return None,
+        Network::Matrix | Network::Discord => return None,
     };
     Some((
         mesh_ui::presence_label(&status).to_lowercase(),
@@ -6338,11 +5463,7 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
                         k,
                     )
                 }),
-            _ => state
-                .discord_state
-                .as_ref()
-                .and_then(|d| d.dms.iter().find(|dm| dm.id == channel.id))
-                .and_then(|dm| dm.avatar.clone()),
+            _ => None,
         };
         let face = match web_picture(session, face_url.as_deref()) {
             Some(handle) => zoomable(
@@ -6421,14 +5542,6 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
                 ));
             }
         }
-        if channel.dm && channel.network == Network::Discord {
-            let in_call = state.discord_state.as_ref().and_then(|d| d.voice.channel_id.as_deref()) == Some(channel.id.as_str());
-            header = header.push(if in_call {
-                ui::icon_button(ui::Icon::PhoneOff, Some(Message::DiscordLeave), true, p, l)
-            } else {
-                ui::icon_button(ui::Icon::Phone, Some(Message::DiscordJoin(channel.id.clone())), false, p, l)
-            });
-        }
         col = col.push(container(header).padding([10, 16])).push(ui::hline(p));
     } else if let Some(room) = room {
         let topic = room
@@ -6443,18 +5556,8 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
-        // Discord DMs call through the hidden Discord client; Matrix rooms
-        // use Aflos's own calls. Server channels have their voice channels instead.
-        let discord_voice = state.discord_state.as_ref().map(|d| &d.voice);
+        // Matrix rooms use Aflos's own calls; bridged rooms have none here.
         match room.bridged.as_ref() {
-            Some(ids) if ids.guild_id.is_none() => {
-                let in_this_call = discord_voice.and_then(|v| v.channel_id.as_deref()) == Some(ids.channel_id.as_str());
-                header = header.push(if in_this_call {
-                    ui::icon_button(ui::Icon::PhoneOff, Some(Message::DiscordLeave), true, p, l)
-                } else {
-                    ui::icon_button(ui::Icon::Phone, Some(Message::DiscordJoin(ids.channel_id.clone())), false, p, l)
-                });
-            }
             Some(_) => {}
             None if session.call.is_none() => {
                 header = header.push(ui::icon_button(ui::Icon::Phone, Some(Message::PlaceCall), false, p, l));
@@ -6477,27 +5580,8 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
     if let Some(bar) = mesh_calls::bar(state) {
         col = col.push(container(bar).padding([8, 16]));
     }
-    if let Some(snapshot) = &state.discord_state {
-        for ring in snapshot.ringing.iter().filter(|r| !state.dc_ring_dismissed.contains(&r.channel_id)) {
-            col = col.push(container(discord_ring_bar(ring, p, l)).padding([8, 16]));
-        }
-    }
-    // A call's live video (integrations' are theirs, `int-`).
-    let live = |int: bool| {
-        state
-            .video
-            .iter()
-            .filter(move |(id, t)| id.starts_with("int-") == int && video_live(id, t))
-            .map(|(_, t)| t)
-    };
-    // Big: the call takes the chat pane, its video filling it.
+    // Big: a call takes the chat pane, its video filling it.
     let mut big = false;
-    if let Some(snapshot) = state.discord_state.as_ref().filter(|s| s.voice.connected()) {
-        let fill = state.video_big && live(false).next().is_some();
-        big |= fill;
-        let bar = discord_call_bar(session, &snapshot.voice, live(false), fill, p, l);
-        col = col.push(container(bar).padding([8, 16]).height(fill_if(fill)));
-    }
     for (bar, fill) in integrations::calls::bars(state, p, l) {
         big |= fill;
         col = col.push(container(bar).padding([8, 16]).height(fill_if(fill)));
@@ -6540,9 +5624,8 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         );
         let typing = match channel.network {
             Network::Mesh => mesh_dm::typing(state, &channel.id),
-            Network::Discord => discord_typing(state, &channel.id),
             Network::Integration(_) => integrations::typing(state, channel.network, &channel.id),
-            Network::Matrix => &[],
+            Network::Matrix | Network::Discord => &[],
         };
         return body(col, placeholder, typing).into();
     }
@@ -6771,56 +5854,6 @@ fn emoji_picker<'a>(p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Mes
         .into()
 }
 
-/// A Discord server's member list, as its sidebar shows it: groups (a role
-/// shown apart, online, offline) and their members; clicking one opens
-/// your DM with them.
-fn discord_members_pane<'a>(
-    session: &'a Session,
-    guild: &'a aflos_discord::Guild,
-    p: &'a theme::Palette,
-    l: &theme::Layout,
-) -> Element<'a, Message> {
-    let mut list = column![].spacing(2);
-    for row in &guild.member_list {
-        if let Some(group) = &row.group {
-            let label = match row.count {
-                Some(n) => format!("{group} — {n}"),
-                None => group.clone(),
-            };
-            list = list.push(ui::section(&label, p));
-            continue;
-        }
-        let (Some(id), Some(name)) = (&row.id, &row.name) else {
-            continue;
-        };
-        let dot = match row.status.as_deref() {
-            Some("online") => p.success(),
-            Some("idle" | "dnd") => p.warning(),
-            _ => p.text_muted(),
-        };
-        let line = row![
-            ui::avatar(
-                name,
-                web_picture(session, row.avatar.as_deref()),
-                22.0,
-                net_color(Network::Discord, p),
-                p,
-                None
-            ),
-            ui::sans(name.clone(), 13.0, Weight::Normal, p.text()).width(Length::Fill),
-            ui::swatch(dot, 8.0, 8.0, 4.0),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-        list = list.push(
-            ui::row_button(line, Message::DiscordOpenDm(id.clone()), false, p, l).padding([4, 8]),
-        );
-    }
-    scrollable(list.padding([10, 8]))
-        .height(Length::Fill)
-        .into()
-}
-
 fn member_pane<'a>(session: &'a Session, p: &theme::Palette, tags: bool) -> Element<'a, Message> {
     let mut list = column![ui::section(&format!("members — {}", session.members.len()), p)].spacing(2);
     for member in &session.members {
@@ -6843,131 +5876,6 @@ fn member_pane<'a>(session: &'a Session, p: &theme::Palette, tags: bool) -> Elem
     scrollable(container(list).padding([12, 10]))
         .height(Length::Fill)
         .width(Length::Fill)
-        .into()
-}
-
-/// The Discord call you're in: where, who (lit while talking), mute, leave.
-fn discord_call_bar<'a>(
-    session: &'a Session,
-    voice: &'a aflos_discord::Voice,
-    video: impl Iterator<Item = &'a VideoTile>,
-    big: bool,
-    p: &'a theme::Palette,
-    l: &theme::Layout,
-) -> Element<'a, Message> {
-    let mut people = row![].spacing(10).align_y(iced::Alignment::Center);
-    for member in &voice.members {
-        people = people.push(voice_member(
-            member,
-            web_picture(session, member.avatar.as_deref()),
-            26.0,
-            p,
-        ));
-    }
-    let status = if voice.connection.contains("CONNECTED") && !voice.connection.contains("DIS") {
-        p.success()
-    } else {
-        p.warning()
-    };
-    let (fill, edge) = (p.surface_alt(), p.border());
-    let mut body = column![
-        row![
-            ui::icon(ui::Icon::Voice, 17.0, status),
-            ui::mono_bold(Network::Discord.tag(), 12.0, net_color(Network::Discord, p)),
-            button(ui::sans(
-                voice.channel_name.as_deref().unwrap_or("call"),
-                14.0,
-                Weight::Semibold,
-                p.text_bright()
-            ))
-            .on_press(Message::DiscordVoiceChat)
-            .padding(0)
-            .style(button::text)
-            .width(Length::Fill),
-            iced::widget::tooltip(
-                ui::icon_button(ui::Icon::Hash, Some(Message::DiscordVoiceChat), false, p, l),
-                container(text("The call's text chat").size(12)).padding([4, 8]),
-                iced::widget::tooltip::Position::Bottom,
-            ),
-            ui::icon_button(
-                if voice.self_mute {
-                    ui::Icon::MicOff
-                } else {
-                    ui::Icon::Mic
-                },
-                Some(Message::ToggleMute),
-                voice.self_mute,
-                p,
-                l,
-            ),
-            ui::icon_button(
-                if voice.self_video {
-                    ui::Icon::Video
-                } else {
-                    ui::Icon::VideoOff
-                },
-                Some(Message::ToggleVideo),
-                !voice.self_video,
-                p,
-                l,
-            ),
-            ui::icon_button(
-                if voice.self_stream {
-                    ui::Icon::ScreenShare
-                } else {
-                    ui::Icon::ScreenShareOff
-                },
-                Some(Message::ToggleScreenShare),
-                !voice.self_stream,
-                p,
-                l,
-            ),
-            ui::icon_button(ui::Icon::PhoneOff, Some(Message::DiscordLeave), true, p, l),
-        ]
-        .spacing(10)
-        .align_y(iced::Alignment::Center),
-        scrollable(people).direction(iced::widget::scrollable::Direction::Horizontal(
-            iced::widget::scrollable::Scrollbar::new()
-                .width(2)
-                .scroller_width(2),
-        )),
-    ]
-    .spacing(8);
-    // Other people's screen shares: Discord only sends one once you watch it.
-    if !voice.streams.is_empty() {
-        let mut shares = row![ui::mono("sharing:", 11.0, p.text_muted())]
-            .spacing(8)
-            .align_y(iced::Alignment::Center);
-        for stream in &voice.streams {
-            let label = if stream.watching {
-                format!("■ stop watching {}", stream.name)
-            } else {
-                format!("▶ watch {}", stream.name)
-            };
-            shares = shares.push(
-                button(text(label).size(12).color(p.text_bright()))
-                    .on_press(Message::WatchStream(
-                        stream.owner_id.clone(),
-                        !stream.watching,
-                    ))
-                    .padding([4, 10])
-                    .style(flat_button_style(p)),
-            );
-        }
-        body = body.push(shares);
-    }
-    if let Some(tiles) = video_tiles(video, big, p) {
-        body = body.push(tiles);
-    }
-    container(body)
-        .padding(12)
-        .width(Length::Fill)
-        .height(fill_if(big))
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..container::Style::default()
-        })
         .into()
 }
 
@@ -7022,67 +5930,6 @@ fn share_picker<'a>(
     iced::widget::scrollable(body).height(Length::Shrink).into()
 }
 
-
-/// The call's cameras: everyone else's large, ours small at the end.
-/// A Discord video tile's label: the member a `dc-<id>` camera is, or
-/// "<name>'s screen" for a `stream-<id>` Go Live; none for our self view.
-fn discord_tile_label(discord: Option<&aflos_discord::Snapshot>, id: &str) -> Option<String> {
-    let name = |uid: &str| {
-        let voice = discord.map(|d| &d.voice);
-        let member = voice
-            .and_then(|v| v.members.iter().find(|m| m.id == uid))
-            .map(|m| m.name.clone());
-        member.or_else(|| {
-            voice
-                .and_then(|v| v.streams.iter().find(|s| s.owner_id == uid))
-                .map(|s| s.name.clone())
-        })
-    };
-    if let Some(uid) = id.strip_prefix("stream-") {
-        return Some(format!(
-            "{}'s screen",
-            name(uid).unwrap_or_else(|| "Someone".to_string())
-        ));
-    }
-    id.strip_prefix("dc-")
-        .filter(|uid| *uid != "self")
-        .and_then(name)
-}
-
-#[cfg(test)]
-mod tile_label_tests {
-    use super::*;
-
-    #[test]
-    fn tiles_say_whose() {
-        let mut d = aflos_discord::Snapshot::default();
-        d.voice.members.push(aflos_discord::Member {
-            id: "1".into(),
-            name: "ann".into(),
-            ..Default::default()
-        });
-        d.voice.streams.push(aflos_discord::Stream {
-            owner_id: "2".into(),
-            name: "ben".into(),
-            watching: true,
-        });
-        assert_eq!(discord_tile_label(Some(&d), "dc-1").as_deref(), Some("ann"));
-        assert_eq!(
-            discord_tile_label(Some(&d), "stream-2").as_deref(),
-            Some("ben's screen")
-        );
-        assert_eq!(
-            discord_tile_label(Some(&d), "stream-9").as_deref(),
-            Some("Someone's screen")
-        );
-        assert_eq!(
-            discord_tile_label(Some(&d), "dc-self"),
-            None,
-            "our self view needs no name"
-        );
-        assert_eq!(discord_tile_label(None, "dc-1"), None);
-    }
-}
 
 /// `video` is what's live (`video_live`). `big`: everyone else's fill the
 /// space the call has, else they're 320 px tall.
@@ -7151,33 +5998,6 @@ fn video_tiles<'a>(
             .spacing(4)
             .into(),
     )
-}
-
-/// A Discord DM/group call ringing us: answer joins it, decline stops it ringing here.
-fn discord_ring_bar<'a>(ring: &'a aflos_discord::Ring, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
-    let answer = ui::primary_button(ui::sans("Answer", 13.0, Weight::Semibold, p.accent_text()), Some(Message::DiscordJoin(ring.channel_id.clone())), p, l)
-        .padding([6, 12]);
-    let (fill, edge) = (p.surface_alt(), p.border());
-    container(
-        row![
-            ui::icon(ui::Icon::Phone, 17.0, p.warning()),
-            ui::mono_bold(Network::Discord.tag(), 12.0, net_color(Network::Discord, p)),
-            ui::sans(&ring.name, 14.0, Weight::Semibold, p.text_bright()),
-            text("calling you").size(12).color(p.text_muted()).width(Length::Fill),
-            answer,
-            ui::icon_button(ui::Icon::PhoneOff, Some(Message::DiscordRingDismiss(ring.channel_id.clone())), true, p, l),
-        ]
-        .spacing(10)
-        .align_y(iced::Alignment::Center),
-    )
-    .padding(12)
-    .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
-    })
-    .into()
 }
 
 fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette) -> Element<'a, Message> {
@@ -9258,7 +8078,6 @@ fn voice_page<'a>(
         audio_processing(mesh, prefs, p),
         voice_quality(prefs, p),
         fx_ui::view(mesh, p),
-        discord_video(session, p),
         button(text(format!("{} Push to talk in Aflos calls: hold Right Ctrl while Aflos is focused", if ptt { "☑" } else { "☐" })).size(13))
             .on_press(Message::MeshCall(mesh_calls::Msg::PttSetting(!ptt)))
             .padding([4, 0])
@@ -9270,79 +8089,6 @@ fn voice_page<'a>(
     ]
     .spacing(20)
     .into()
-}
-
-/// What Discord video sent before it had settings (SPEC-voice-quality Q-d).
-fn default_dc_video() -> serde_json::Value {
-    serde_json::json!({
-        "camera": { "height": 720, "fps": 30, "bitrate": 2_000_000 },
-        "screen": { "height": 1080, "fps": 15, "bitrate": 2_500_000 },
-    })
-}
-
-/// A picker's labels and values for one Discord video setting.
-fn dc_choices(kind: &str, field: &str) -> &'static [(&'static str, u64)] {
-    match (kind, field) {
-        ("camera", "height") => &[("480p", 480), ("720p", 720), ("1080p", 1080)],
-        ("screen", "height") => &[("480p", 480), ("720p", 720), ("1080p", 1080), ("Source", 0)],
-        ("camera", "fps") => &[("15 fps", 15), ("30 fps", 30)],
-        ("screen", "fps") => &[("5 fps", 5), ("15 fps", 15), ("30 fps", 30), ("60 fps", 60)],
-        _ => &[
-            ("Auto", 0),
-            ("0.5 Mb/s", 500_000),
-            ("1 Mb/s", 1_000_000),
-            ("2 Mb/s", 2_000_000),
-            ("2.5 Mb/s", 2_500_000),
-            ("4 Mb/s", 4_000_000),
-            ("8 Mb/s", 8_000_000),
-        ],
-    }
-}
-
-/// Discord camera and screen share settings (Q-d), with what the account's
-/// tier lets through (Q-e).
-fn discord_video<'a>(session: &'a Session, p: &'a theme::Palette) -> Element<'a, Message> {
-    let mut col = column![text("Discord video").size(14).color(p.text_bright())].spacing(8);
-    for (kind, title) in [("camera", "Camera"), ("screen", "Screen share")] {
-        let mut r = row![text(title).size(13).width(120)]
-            .spacing(8)
-            .align_y(iced::Alignment::Center);
-        for field in ["height", "fps", "bitrate"] {
-            let choices = dc_choices(kind, field);
-            let now = session.dc_video_want[kind][field].as_u64();
-            let labels: Vec<&'static str> = choices.iter().map(|(l, _)| *l).collect();
-            let at = choices
-                .iter()
-                .find(|(_, v)| Some(*v) == now)
-                .map(|(l, _)| *l);
-            r = r.push(
-                pick_list(labels, at, move |label| {
-                    let v = choices
-                        .iter()
-                        .find(|(l, _)| *l == label)
-                        .map_or(0, |(_, v)| *v);
-                    Message::DcVideo(kind, field, v)
-                })
-                .padding(4),
-            );
-        }
-        if let Some(used) = &session.dc_video_used
-            && used[kind] != session.dc_video_want[kind]
-        {
-            let u = &used[kind];
-            r = r.push(
-                text(format!(
-                    "sent as {}p {} fps: more needs Nitro",
-                    u["height"].as_u64().unwrap_or(0),
-                    u["fps"].as_u64().unwrap_or(0)
-                ))
-                .size(12)
-                .color(p.text_muted()),
-            );
-        }
-        col = col.push(r);
-    }
-    col.into()
 }
 
 /// SPEC-voice-quality: Low to Studio, and what it costs to send.
@@ -9907,9 +8653,12 @@ fn add_friend_view<'a>(
 /// The join-a-Discord-server dialog's state.
 #[derive(Default)]
 struct JoinServer {
+    /// The integration it joins through.
+    network: Network,
     link: String,
-    /// Waiting on Discord (or on a captcha in its window).
+    /// Waiting on it, for this command's reply.
     busy: bool,
+    waiting: Option<u64>,
     /// Last result, and whether it's an error.
     note: Option<(String, bool)>,
 }
@@ -10002,22 +8751,29 @@ fn create_view<'a>(
             ));
         }
     }
-    if state.discord.is_some() {
-        let color = net_color(Network::Discord, p);
-        list = list.push(item(
-            ui::Icon::Discord,
-            color,
-            "Join a Discord server".into(),
-            "Paste an invite link",
-            vec![Message::OpenJoinServer],
-        ));
-        let add = vec![Message::OpenAddFriendDialog];
+    for (_, live, network) in state.integrations.ready() {
+        let joins = live.hello.as_ref().is_some_and(|h| {
+            h.supports
+                .actions
+                .contains(&aflos_integration::Action::JoinByLink)
+        });
+        if joins && live.state == Some(aflos_integration::State::Online) {
+            list = list.push(item(
+                ui::Icon::Plus,
+                net_color(network, p),
+                format!("Join by invite on {}", network.spec().name),
+                "Paste an invite link",
+                vec![Message::OpenJoinServer(network)],
+            ));
+        }
+    }
+    if session.client.is_some() {
         list = list.push(item(
             ui::Icon::UserPlus,
-            color,
-            "Add a Discord or Matrix friend".into(),
+            net_color(Network::Matrix, p),
+            "Add a Matrix friend".into(),
             "By their username",
-            add,
+            vec![Message::OpenAddFriendDialog],
         ));
     }
     let col = column![
@@ -10059,7 +8815,7 @@ fn join_server_view<'a>(
     )
     .padding([10, 16]);
     let (muted, bright, selection) = (p.text_muted(), p.text_bright(), theme::alpha(p.accent(), 0.35));
-    let input = text_input("https://discord.gg/…", &dialog.link)
+    let input = text_input("https://…", &dialog.link)
         .id(iced::widget::Id::new(INVITE_INPUT))
         .on_input(Message::JoinServerLink)
         .on_submit(Message::JoinServerSubmit)
@@ -10076,7 +8832,7 @@ fn join_server_view<'a>(
         });
     let (fill, edge) = (p.background(), p.border_ctrl());
     let field = container(
-        row![container(ui::mono_bold(Network::Discord.tag(), 11.0, net_color(Network::Discord, p))).width(20), input, join]
+        row![container(ui::mono_bold(dialog.network.tag(), 11.0, net_color(dialog.network, p))).width(20), input, join]
             .spacing(10)
             .align_y(iced::Alignment::Center),
     )
@@ -10090,8 +8846,8 @@ fn join_server_view<'a>(
     let mut col = column![
         row![
             column![
-                ui::sans("Join a Discord server", 20.0, Weight::Semibold, p.text_bright()),
-                text("Paste an invite link. Aflos accepts it through your Discord account.")
+                ui::sans(format!("Join on {}", dialog.network.spec().name), 20.0, Weight::Semibold, p.text_bright()),
+                text(format!("Paste an invite link. Aflos accepts it through your {} account.", dialog.network.spec().name))
                     .size(14)
                     .color(p.text_muted()),
             ]
@@ -10231,19 +8987,6 @@ fn main() -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Discord video's defaults are what it sent before, and each shows in its picker.
-    #[test]
-    fn discord_video_defaults_show_in_their_pickers() {
-        let d = default_dc_video();
-        for kind in ["camera", "screen"] {
-            for field in ["height", "fps", "bitrate"] {
-                let v = d[kind][field].as_u64().unwrap();
-                assert!(dc_choices(kind, field).iter().any(|(_, c)| *c == v), "{kind} {field} {v}");
-            }
-        }
-        assert_eq!(d["screen"]["fps"], 15);
-    }
 
     #[test]
     fn fences_split_prose_and_code() {

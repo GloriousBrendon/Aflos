@@ -87,7 +87,7 @@ fn signed_out_it_gets_one_tile_online_one_per_section_outside_home() {
     let live = &all.live[&id];
     let network = live.network.unwrap();
     assert_eq!(
-        rail_tiles(None, live, network, &p, &l).len(),
+        rail_tiles(&crate::Session::new(None), None, live, network, &p, &l).len(),
         1,
         "signed out: one tile to sign in from"
     );
@@ -100,7 +100,7 @@ fn signed_out_it_gets_one_tile_online_one_per_section_outside_home() {
     );
     let live = &all.live[&id];
     assert_eq!(
-        rail_tiles(None, live, network, &p, &l).len(),
+        rail_tiles(&crate::Session::new(None), None, live, network, &p, &l).len(),
         2,
         "Band and Work; Direct goes to Home"
     );
@@ -483,4 +483,89 @@ fn settings_survive_a_restart_and_fall_back_to_their_defaults() {
     std::fs::write(dir.join("settings.json"), b"{not json").unwrap();
     assert!(load_settings(&dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn voice_room_sounds_and_tile_labels() {
+    use crate::sounds::Sound;
+    use aflos_integration::{Member, Stream, Voice};
+    let member = |id: &str, name: &str| Member {
+        id: id.into(),
+        name: name.into(),
+        ..Member::default()
+    };
+    let room = |members: Vec<Member>| Voice {
+        room: Some("v1".into()),
+        connected: true,
+        members,
+        ..Voice::default()
+    };
+    let (me, ann, bob) = (member("1", "Me"), member("2", "Ann"), member("3", "Bob"));
+    let before = room(vec![me.clone(), ann.clone()]);
+    assert_eq!(
+        calls::room_sound(
+            &before,
+            &room(vec![me.clone(), ann.clone(), bob.clone()]),
+            "1"
+        ),
+        Some(Sound::VoiceJoin)
+    );
+    assert_eq!(
+        calls::room_sound(&before, &room(vec![me.clone()]), "1"),
+        Some(Sound::VoiceLeave)
+    );
+    assert_eq!(calls::room_sound(&before, &before, "1"), None);
+    // Our own joining is quiet: we weren't connected before.
+    assert_eq!(calls::room_sound(&Voice::default(), &before, "1"), None);
+    let mut v = room(vec![ann.clone()]);
+    v.streams.push(Stream {
+        id: "3".into(),
+        name: "Bob".into(),
+        watching: true,
+    });
+    assert_eq!(calls::label(&v, "2").as_deref(), Some("Ann"));
+    assert_eq!(
+        calls::label(&v, "2:screen").as_deref(),
+        Some("Ann's screen")
+    );
+    assert_eq!(
+        calls::label(&v, "3:screen").as_deref(),
+        Some("Bob's screen")
+    );
+    assert_eq!(calls::label(&v, "self"), None);
+}
+
+#[test]
+fn bundled_discord_runs_under_its_wrapper_when_there_is_one() {
+    let plain = bundled_discord("/opt/aflos/aflos-dc".into(), "/data/discord".into(), &[]);
+    assert_eq!(
+        plain.program,
+        std::path::PathBuf::from("/opt/aflos/aflos-dc")
+    );
+    assert_eq!(plain.args, ["--data", "/data/discord"]);
+    let wrapper = [
+        "/usr/bin/vpn-exec".to_string(),
+        "--ns".to_string(),
+        "vpn".to_string(),
+    ];
+    let wrapped = bundled_discord(
+        "/opt/aflos/aflos-dc".into(),
+        "/data/discord".into(),
+        &wrapper,
+    );
+    assert_eq!(
+        wrapped.program,
+        std::path::PathBuf::from("/usr/bin/vpn-exec")
+    );
+    assert_eq!(
+        wrapped.args,
+        [
+            "--ns",
+            "vpn",
+            "/opt/aflos/aflos-dc",
+            "--data",
+            "/data/discord"
+        ]
+    );
+    assert_eq!(wrapped.id, DISCORD);
 }
