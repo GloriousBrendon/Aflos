@@ -32,6 +32,7 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "sync"] }
 toml = "1.1.2"
 tracing = { version = "0.1.44", default-features = false }
 tracing-subscriber = { version = "0.3.23", default-features = false }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 
 # The exe's icon and version info (Explorer, taskbar, Task Manager).

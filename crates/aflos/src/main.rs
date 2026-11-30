@@ -403,6 +403,7 @@ const JUMP_RESULTS: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsPage {
     Accounts,
+    Integrations,
     Privacy,
     Rice,
     Keybinds,
@@ -7313,6 +7314,7 @@ fn settings_nav<'a>(
         .style(flat_button_style(p)),
         ui::section("user", p),
         item("Accounts", SettingsPage::Accounts),
+        item("Integrations", SettingsPage::Integrations),
         button(ui::sans("Friends", 14.0, Weight::Normal, p.text()))
             .on_press(Message::OpenAddFriend)
             .width(Length::Fill)
@@ -7338,6 +7340,7 @@ fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Elemen
     let page: Element<'a, Message> = match session.settings_page {
         SettingsPage::Rice => rice_page(state),
         SettingsPage::Accounts => accounts::page(state, if width > 1300.0 { 4 } else { 2 }),
+        SettingsPage::Integrations => integrations::page::page(state),
         SettingsPage::Privacy => column![
             page_header("Privacy & E2EE", "Your message keys, backed up so they follow you.", p),
             column![

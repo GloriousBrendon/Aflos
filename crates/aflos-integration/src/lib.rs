@@ -359,7 +359,9 @@ pub enum Event {
         screens: Vec<Source>,
     },
     /// Show this chat: one it just started or joined for the person.
-    Show { chat: String },
+    Show {
+        chat: String,
+    },
 }
 
 /// What [`Event::Hello`] tells Aflos.
@@ -849,6 +851,8 @@ impl Event {
         serde_json::from_str(line).ok()
     }
 }
+
+pub mod manifest;
 
 #[cfg(feature = "host")]
 pub mod harness;

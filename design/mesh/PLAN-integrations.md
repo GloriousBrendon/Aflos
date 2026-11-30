@@ -112,7 +112,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
 
 ### Phase 3: install, trust, update
 
-- [ ] **Task 11: install.** Settings → Integrations → Install: a GitHub
+- [x] **Task 11: install.** Settings → Integrations → Install: a GitHub
   repository or release link (its latest release, through GitHub's API) or
   a `.zip`; manifest checks, this platform's download, SHA-256, unpack.
   **Accept:** echo installs from a test release and from its zip; a wrong
@@ -267,6 +267,21 @@ the parity list passes again.
   `Network::Discord` stays, for Discord rooms bridged into Matrix: they
   keep their tag and rail folder but have no call buttons any more.
   `crates/aflos-discord` holds only `mesh.rs`.
+- **Task 11:** the manifest lives in `aflos-integration` (`manifest.rs`),
+  so authors and the harness share it: id, name, version, publisher,
+  protocol, permissions, and per platform (`linux-x86_64`,
+  `windows-x86_64`, …) the asset zip, its SHA-256 and the program's path
+  inside it. Parsing refuses an odd id, a program path that leaves its
+  folder, a bad checksum and a protocol this Aflos can't speak, each in
+  words. Settings → Integrations installs from a GitHub link (the latest
+  release, or the one a `/releases/tag/…` link names) or a zip; nothing
+  runs until the consent card's Install (the card is spec T2's; Task 12
+  adds what it grants). Zips unpack under `<data>/integrations/<id>/
+  program/`, refusing paths that land outside it and anything over
+  300 MB; reinstalling keeps its data. A zip picked by hand has no
+  checksum to check (the person chose it). Installed integrations join
+  config.toml's list. Not tested against GitHub itself (no network in
+  tests): links, checksums, zips and installs are.
 
 ## Changes while planning
 
