@@ -360,7 +360,8 @@ pub(crate) fn bars<'a>(
     l: &theme::Layout,
 ) -> Vec<(Element<'a, Message>, bool)> {
     let mut bars = Vec::new();
-    for (_, live, network) in state.integrations.ready() {
+    for (entry, live, network) in state.integrations.ready() {
+        let _handling = super::rescue::handling(&entry.id);
         // Without the microphone it has no calls here (spec T3).
         if allowed(live).is_none() {
             continue;

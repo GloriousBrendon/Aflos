@@ -52,7 +52,8 @@ pub(crate) fn home_rows<'a>(
     l: &theme::Layout,
 ) -> Vec<(u64, Element<'a, Message>)> {
     let mut rows = Vec::new();
-    for (_, live, network) in state.integrations.ready() {
+    for (entry, live, network) in state.integrations.ready() {
+        let _handling = super::rescue::handling(&entry.id);
         if live.state != Some(State::Online) || !shows(network) {
             continue;
         }
@@ -81,6 +82,10 @@ pub(crate) fn section_pane<'a>(
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
+    let _handling = state
+        .integrations
+        .id_of(network)
+        .map(super::rescue::handling);
     let footer = user_panel(session, super::calls::in_voice(state), p, l);
     let live = state.integrations.by_network(network).map(|(_, live)| live);
     let found = live.and_then(|live| live.chats.sections.iter().find(|s| s.id == section));
@@ -185,7 +190,8 @@ pub(crate) fn archived<'a>(
     l: &theme::Layout,
 ) -> Vec<Element<'a, Message>> {
     let mut chats = Vec::new();
-    for (_, live, network) in state.integrations.ready() {
+    for (entry, live, network) in state.integrations.ready() {
+        let _handling = super::rescue::handling(&entry.id);
         if live.state == Some(State::Online) && shows(network) {
             let home = live
                 .chats

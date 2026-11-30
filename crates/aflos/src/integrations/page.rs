@@ -118,6 +118,9 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         );
     }
     col = col.push(list);
+    if !state.integrations.paused.is_empty() {
+        col = col.push(column![ui::section("paused this run", p), paused_list(state)].spacing(6));
+    }
     col = col.push(
         text(
             "Each integration's sign-in, settings, turn off and remove are on its Accounts panel.",
@@ -215,4 +218,246 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
             ..container::Style::default()
         })
         .into()
+}
+
+/// Its name, for a dialog about one that may not be running.
+fn name_of(state: &App, id: &str) -> String {
+    let live = state
+        .integrations
+        .live
+        .get(id)
+        .and_then(|l| l.hello.as_ref())
+        .map(|h| h.name.clone());
+    live.or_else(|| super::installed_manifest(id).map(|m| m.name))
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// A dialog card over everything, on a dimmed backdrop.
+fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    let p = &state.palette;
+    let (fill, edge, scrim) = (
+        p.surface(),
+        p.border_ctrl(),
+        crate::theme::alpha(p.background(), 0.7),
+    );
+    container(
+        container(body.spacing(14))
+            .padding(22)
+            .max_width(480)
+            .style(move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(10).color(edge).width(1),
+                ..container::Style::default()
+            }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(scrim.into()),
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// After a crash while handling one (spec T8): remove it, turn it off, or
+/// keep it. It doesn't run until this is answered.
+pub(crate) fn crash_dialog<'a>(state: &'a App, id: &'a str) -> Element<'a, Message> {
+    let (p, l) = (&state.palette, &state.layout);
+    let name = name_of(state, id);
+    let flat = |label: String, press: Message| {
+        button(ui::sans(label, 13.0, Weight::Normal, p.text()))
+            .on_press(press)
+            .padding([8, 12])
+            .style(flat_button_style(p))
+    };
+    dialog(
+        state,
+        column![
+            ui::sans(format!("Aflos closed while handling {name}"), 17.0, Weight::Semibold, p.text_bright()),
+            text(format!(
+                "Something {name} sent made Aflos close. It isn't running now. Remove it, turn it off for now, or keep it and start it again."
+            ))
+            .size(13)
+            .color(p.text()),
+            row![
+                flat(format!("Keep {name}"), act(Act::CrashKeep(id.to_owned()))),
+                flat("Turn it off".into(), act(Act::CrashOff(id.to_owned()))),
+                Space::new().width(Length::Fill),
+                ui::primary_button(
+                    ui::sans(format!("Remove {name}"), 13.0, Weight::Semibold, p.accent_text()),
+                    Some(act(Act::CrashRemove(id.to_owned()))),
+                    p,
+                    l,
+                )
+                .padding([8, 12]),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ],
+    )
+}
+
+/// A safe start (spec T9): integrations are paused; start them one at a
+/// time.
+pub(crate) fn safe_notice<'a>(state: &'a App) -> Element<'a, Message> {
+    let (p, l) = (&state.palette, &state.layout);
+    let mut body = column![
+        ui::sans("Integrations are paused", 17.0, Weight::Semibold, p.text_bright()),
+        text("Aflos closed while starting, twice in a row (or you started it with --safe), so this time it started without integrations. Start them one at a time; if Aflos closes again, the last one you started is the cause.")
+            .size(13)
+            .color(p.text()),
+    ];
+    body = body.push(paused_list(state));
+    body = body.push(row![
+        Space::new().width(Length::Fill),
+        ui::primary_button(
+            ui::sans("Done", 13.0, Weight::Semibold, p.accent_text()),
+            Some(act(Act::SafeSeen)),
+            p,
+            l
+        )
+        .padding([8, 14]),
+    ]);
+    dialog(state, body)
+}
+
+/// Each paused integration with its Start.
+fn paused_list<'a>(state: &'a App) -> Element<'a, Message> {
+    let p = &state.palette;
+    let mut list = column![].spacing(6);
+    for entry in state
+        .integrations
+        .entries
+        .iter()
+        .filter(|e| state.integrations.paused.contains(&e.id))
+    {
+        list = list.push(
+            row![
+                ui::sans(
+                    name_of(state, &entry.id),
+                    13.0,
+                    Weight::Normal,
+                    p.text_bright()
+                )
+                .width(Length::Fill),
+                button(ui::sans("Start", 13.0, Weight::Normal, p.accent()))
+                    .on_press(act(Act::Resume(entry.id.clone())))
+                    .padding([4, 10])
+                    .style(flat_button_style(p)),
+            ]
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    list.into()
+}
+
+/// The sign-in screen's way to integrations (spec T10): its button, and
+/// the list with turn off and remove, without signing in.
+pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
+    let (p, l) = (&state.palette, &state.layout);
+    let all = &state.integrations;
+    if all.entries.is_empty() {
+        return Space::new().into();
+    }
+    if !all.rescue_open {
+        return container(
+            button(ui::sans(
+                "Integrations",
+                12.0,
+                Weight::Normal,
+                p.text_muted(),
+            ))
+            .on_press(act(Act::Rescue(true)))
+            .padding([6, 10])
+            .style(flat_button_style(p)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill)
+        .padding(12)
+        .into();
+    }
+    let mut list = column![].spacing(8);
+    for entry in &all.entries {
+        let confirm = all.confirm_remove.as_deref() == Some(entry.id.as_str());
+        let paused = all.paused.contains(&entry.id);
+        let mut line = row![
+            column![
+                ui::sans(
+                    name_of(state, &entry.id),
+                    14.0,
+                    Weight::Semibold,
+                    p.text_bright()
+                ),
+                ui::mono(
+                    match (entry.off, paused) {
+                        (true, _) => "turned off",
+                        (false, true) => "paused",
+                        _ => "on",
+                    },
+                    11.0,
+                    p.text_muted()
+                ),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        if paused {
+            line = line.push(
+                button(ui::sans("Start", 13.0, Weight::Normal, p.text()))
+                    .on_press(act(Act::Resume(entry.id.clone())))
+                    .padding([4, 10])
+                    .style(flat_button_style(p)),
+            );
+        }
+        line = line
+            .push(
+                button(ui::sans(
+                    if entry.off { "Turn on" } else { "Turn off" },
+                    13.0,
+                    Weight::Normal,
+                    p.text(),
+                ))
+                .on_press(act(Act::Off(entry.id.clone(), !entry.off)))
+                .padding([4, 10])
+                .style(flat_button_style(p)),
+            )
+            .push(
+                button(ui::sans(
+                    if confirm { "Really remove?" } else { "Remove" },
+                    13.0,
+                    Weight::Normal,
+                    p.danger(),
+                ))
+                .on_press(act(Act::Remove(entry.id.clone())))
+                .padding([4, 10])
+                .style(flat_button_style(p)),
+            );
+        list = list.push(line);
+    }
+    dialog(
+        state,
+        column![
+            ui::sans("Integrations", 17.0, Weight::Semibold, p.text_bright()),
+            text("Turn off or remove one that's causing trouble, without signing in.")
+                .size(13)
+                .color(p.text()),
+            list,
+            row![
+                Space::new().width(Length::Fill),
+                ui::primary_button(
+                    ui::sans("Close", 13.0, Weight::Semibold, p.accent_text()),
+                    Some(act(Act::Rescue(false))),
+                    p,
+                    l
+                )
+                .padding([8, 14]),
+            ],
+        ],
+    )
 }

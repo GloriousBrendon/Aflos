@@ -87,9 +87,42 @@ pub(crate) struct Integrations {
     pub settings: HashMap<String, BTreeMap<String, serde_json::Value>>,
     /// Installing one: Settings → Integrations.
     pub install: InstallUi,
+    /// The integration Aflos was handling when it last crashed: asked about
+    /// before it runs (spec T8).
+    pub crashed: Option<String>,
+    /// Not started this run (safe start, or the crashed one): started again
+    /// one at a time (spec T9).
+    pub paused: std::collections::HashSet<String>,
+    /// This start is a safe start: say so once.
+    pub safe: bool,
+    /// The sign-in screen's Integrations list is open (spec T10).
+    pub rescue_open: bool,
 }
 
 impl Integrations {
+    /// The integration behind a network, by id (for the crash note).
+    pub fn id_of(&self, network: Network) -> Option<&str> {
+        self.live
+            .iter()
+            .find(|(_, l)| l.network == Some(network))
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// This start's crash question and pauses ([`rescue::on_start`]).
+    pub fn start_up(&mut self, start: rescue::StartUp) {
+        if start.safe {
+            self.paused = self.entries.iter().map(|e| e.id.clone()).collect();
+            self.safe = true;
+        }
+        if let Some(id) = start
+            .crashed
+            .filter(|id| self.entries.iter().any(|e| e.id == *id))
+        {
+            self.paused.insert(id.clone());
+            self.crashed = Some(id);
+        }
+    }
+
     pub fn new(entries: Vec<Entry>) -> Self {
         Self {
             entries,
@@ -223,7 +256,11 @@ pub(crate) fn dir(id: &str) -> PathBuf {
 
 pub(crate) fn subscription(state: &App) -> Subscription<Message> {
     let all = &state.integrations;
-    Subscription::batch(all.entries.iter().filter(|e| !e.off).map(|e| {
+    let running = all
+        .entries
+        .iter()
+        .filter(|e| !e.off && !all.paused.contains(&e.id));
+    Subscription::batch(running.map(|e| {
         let generation = all.generation.get(&e.id).copied().unwrap_or(0);
         Subscription::run_with((e.clone(), generation), events)
     }))
@@ -274,6 +311,8 @@ fn events((entry, _): &(Entry, u32)) -> impl iced::futures::Stream<Item = Messag
 }
 
 pub(crate) fn update(state: &mut App, id: String, update: Update) -> Task<Message> {
+    // A crash while handling what it sent is named on the next start (T8).
+    let _handling = rescue::handling(&id);
     let network = state.integrations.live.get(&id).and_then(|l| l.network);
     let task = match (&update, network) {
         (Update::Report(Report::Event(event)), Some(network)) => {
@@ -445,6 +484,18 @@ pub(crate) enum Act {
     Setting(String, String, serde_json::Value),
     /// A text setting being typed: kept, sent when it's submitted.
     SettingDraft(String, String, String),
+    /// After a crash it was handling: remove it, turn it off, or keep it.
+    CrashRemove(String),
+    CrashOff(String),
+    CrashKeep(String),
+    /// Start a paused one (after a safe start).
+    Resume(String),
+    /// Aflos has run long enough: not a start-up crash.
+    StartedFine,
+    /// Close the safe-start notice.
+    SafeSeen,
+    /// The sign-in screen's Integrations list, open or closed.
+    Rescue(bool),
     /// The install box's link changed.
     InstallLink(String),
     /// Fetch what the link names, for the person to look at.
@@ -480,6 +531,30 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
         Act::Field(name, value) => drop(all.form.insert(name, value)),
         Act::Code(code) => all.code = code,
         Act::JoinLink(link) => all.join_link = link,
+        Act::CrashRemove(id) => {
+            all.remove(&id);
+            all.crashed = None;
+            all.paused.remove(&id);
+            let entries = all.entries.clone();
+            crate::persist(|c| c.integrations = entries);
+            let _ = std::fs::remove_dir_all(dir(&id));
+        }
+        Act::CrashOff(id) => {
+            all.set_off(&id, true);
+            all.crashed = None;
+            all.paused.remove(&id);
+            let entries = all.entries.clone();
+            crate::persist(|c| c.integrations = entries);
+        }
+        Act::CrashKeep(id) | Act::Resume(id) => {
+            if all.crashed.as_deref() == Some(id.as_str()) {
+                all.crashed = None;
+            }
+            all.paused.remove(&id);
+        }
+        Act::StartedFine => rescue::started_fine(&data_dir().join("integrations")),
+        Act::SafeSeen => all.safe = false,
+        Act::Rescue(open) => all.rescue_open = open,
         Act::InstallLink(link) => all.install.link = link,
         Act::InstallFromLink => {
             let link = all.install.link.trim().to_owned();
@@ -859,6 +934,7 @@ pub(crate) mod install;
 pub(crate) mod page;
 mod panel;
 pub(crate) mod panes;
+pub(crate) mod rescue;
 pub(crate) use panel::panel;
 
 #[cfg(test)]

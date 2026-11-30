@@ -122,7 +122,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
   the unofficial warning; granted permissions kept; Aflos hands over only
   what's granted (no camera frames without camera). **Accept:** unit
   tests: a denied permission's blocks stay hidden.
-- [ ] **Task 12b: crash recovery** (spec T7 to T10). The stopped
+- [x] **Task 12b: crash recovery** (spec T7 to T10). The stopped
   message with Restart, Turn off and Remove; the "handling" note around
   each integration's events and blocks, a panic hook that writes it to
   `<data>/integrations/crashed`, and the next start's question; the
@@ -289,6 +289,17 @@ the parity list passes again.
   buttons, bars, rings or joining rooms); camera and screen controls need
   theirs; notifications need Notifications; sending and opening files
   need Files.
+- **Task 12b:** the "handling" note is a guard held while Aflos handles an
+  integration's events and while it builds that integration's panes (its
+  chat, section, Home rows, bars, Accounts panel); a crash outside those
+  names nothing. The panic hook writes the note to
+  `<data>/integrations/crashed`; the next start pauses that one and asks
+  (Keep, Turn off, Remove) before it runs. A start counts as fine after
+  30 s; two starts in a row that didn't get there, with nothing named,
+  bring a safe start (all paused, said once, each started again by hand),
+  as does `aflos --safe`. The sign-in screen has an Integrations button:
+  the list, with Start (paused), Turn off and Remove. Not tested by a
+  real crash (the tests drive the note and the start-up count directly).
 
 ## Changes while planning
 

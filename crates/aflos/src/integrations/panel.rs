@@ -17,6 +17,7 @@ fn act(a: Act) -> Message {
 /// The panel for `entry` (an integration that never said hello has no
 /// network yet, but still gets its way out).
 pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message> {
+    let _handling = super::rescue::handling(&entry.id);
     let (p, l) = (&state.palette, &state.layout);
     let all = &state.integrations;
     let live = all.live.get(&entry.id);
