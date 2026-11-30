@@ -23,24 +23,12 @@ $target = 'x86_64-pc-windows-msvc'
 $oldFlags = $env:RUSTFLAGS
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 try {
-    foreach ($dir in $root, "$root\aflos-wa", "$root\aflos-dc", $node) {
+    foreach ($dir in $root, $node) {
         Push-Location $dir
         try {
             if ($dir -eq $root) { cargo build --release --target $target -p aflos }
             # mesh-fx hosts a person's own voice plugins beside mesh-node (SPEC-voice-quality).
             elseif ($dir -eq $node) { cargo build --release --target $target -p mesh-node -p mesh-fx }
-            elseif ($dir -in "$root\aflos-wa", "$root\aflos-dc") {
-                # The bundled Opus in opusic-sys (aflos-wa) and libopus_sys (aflos-dc) links the DLL runtime unless OPUS_STATIC_RUNTIME is on, which neither build.rs sets (Task 1, fallback a).
-                $opus = if ($dir -eq "$root\aflos-wa") { 'opusic-sys' } else { 'libopus_sys' }
-                $oldToolchain = $env:CMAKE_TOOLCHAIN_FILE
-                $env:CMAKE_TOOLCHAIN_FILE = "$PSScriptRoot\opus-static.cmake" -replace '\\', '/'
-                try {
-                    # Its build script doesn't rerun when this variable changes: rebuild Opus.
-                    cargo clean --release --target $target -p $opus
-                    if ($LASTEXITCODE) { throw "cargo clean failed in $dir" }
-                    cargo build --release --target $target
-                } finally { $env:CMAKE_TOOLCHAIN_FILE = $oldToolchain }
-            }
             else { cargo build --release --target $target }
             if ($LASTEXITCODE) { throw "cargo build failed in $dir" }
         } finally { Pop-Location }

@@ -76,8 +76,8 @@ name = "aflos"
 version = "0.6.4"
 dependencies = [
  "aflos-core",
- "aflos-discord",
  "aflos-integration",
+ "aflos-mesh",
  "anyhow",
  "arboard",
  "base64",
@@ -126,16 +126,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aflos-discord"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "aflos-integration"
 version = "0.1.0"
 dependencies = [
@@ -144,6 +134,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "aflos-mesh"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -536,38 +536,21 @@ fn voice_room_sounds_and_tile_labels() {
 }
 
 #[test]
-fn bundled_discord_runs_under_its_wrapper_when_there_is_one() {
-    let plain = bundled_discord("/opt/aflos/aflos-dc".into(), "/data/discord".into(), &[]);
-    assert_eq!(
-        plain.program,
-        std::path::PathBuf::from("/opt/aflos/aflos-dc")
+fn the_moved_notice_shows_once_for_06_users_only() {
+    let data = std::env::temp_dir().join(format!("aflos-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).unwrap();
+    assert!(!moved_notice_due(&data, true), "a new user had nothing");
+    std::fs::create_dir_all(data.join("whatsapp")).unwrap();
+    assert!(moved_notice_due(&data, true));
+    assert!(
+        !moved_notice_due(&data, false),
+        "something's installed already"
     );
-    assert_eq!(plain.args, ["--data", "/data/discord"]);
-    let wrapper = [
-        "/usr/bin/vpn-exec".to_string(),
-        "--ns".to_string(),
-        "vpn".to_string(),
-    ];
-    let wrapped = bundled_discord(
-        "/opt/aflos/aflos-dc".into(),
-        "/data/discord".into(),
-        &wrapper,
-    );
-    assert_eq!(
-        wrapped.program,
-        std::path::PathBuf::from("/usr/bin/vpn-exec")
-    );
-    assert_eq!(
-        wrapped.args,
-        [
-            "--ns",
-            "vpn",
-            "/opt/aflos/aflos-dc",
-            "--data",
-            "/data/discord"
-        ]
-    );
-    assert_eq!(wrapped.id, DISCORD);
+    std::fs::create_dir_all(data.join("integrations")).unwrap();
+    std::fs::write(data.join("integrations").join(MOVED_SEEN), "").unwrap();
+    assert!(!moved_notice_due(&data, true), "said once");
+    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[test]
