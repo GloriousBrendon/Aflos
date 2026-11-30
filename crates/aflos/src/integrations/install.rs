@@ -4,6 +4,7 @@
 
 use super::Entry;
 use aflos_integration::manifest::{self, Manifest};
+use aflos_integration::signing;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,12 @@ const MAX_BYTES: u64 = 300 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
     pub manifest: Manifest,
+    /// The manifest file's exact text, and its signature if it has one
+    /// (kept as they came, so the signature still checks once installed).
+    pub manifest_text: String,
+    pub signature: Option<String>,
+    /// Signed with Aflos's key (spec T6).
+    pub official: bool,
     pub from: Source,
     /// This platform's zip.
     pub zip: Arc<Vec<u8>>,
@@ -138,6 +145,13 @@ pub(crate) async fn from_github(link: String) -> Result<Prepared, String> {
     let text = String::from_utf8(get(&client, &file.browser_download_url).await?)
         .map_err(|_| "its manifest isn't text")?;
     let manifest = Manifest::parse(&text)?;
+    let signature = match asset(signing::FILE) {
+        Some(sig) => Some(
+            String::from_utf8_lossy(&get(&client, &sig.browser_download_url).await?).into_owned(),
+        ),
+        None => None,
+    };
+    let official = official(&text, signature.as_deref())?;
     let here = manifest.for_here()?.clone();
     let zip = asset(&here.asset).ok_or_else(|| {
         format!(
@@ -152,6 +166,9 @@ pub(crate) async fn from_github(link: String) -> Result<Prepared, String> {
     verify(&bytes, &here.sha256)?;
     Ok(Prepared {
         manifest,
+        manifest_text: text,
+        signature,
+        official,
         from: Source::GitHub {
             owner,
             repo,
@@ -191,11 +208,56 @@ pub(crate) fn from_zip(path: PathBuf) -> Result<Prepared, String> {
             here.program
         ));
     }
+    let mut signature = None;
+    if let Ok(sig) = archive.by_name(signing::FILE) {
+        let mut s = String::new();
+        sig.take(1024)
+            .read_to_string(&mut s)
+            .map_err(|_| "its signature isn't text")?;
+        signature = Some(s);
+    }
+    let official = official(&text, signature.as_deref())?;
     Ok(Prepared {
         manifest,
+        manifest_text: text,
+        signature,
+        official,
         from: Source::Zip(path),
         zip: Arc::new(bytes),
     })
+}
+
+/// Aflos's public key for official integrations (spec T6). The private
+/// half stays offline with the maintainer.
+pub(crate) const OFFICIAL_KEY: &str =
+    "7490158b465337a4d49c64dcae5f85cb804ec0bfb909cc85e11d907e39863203";
+
+/// Official integrations Aflos lists in Settings → Integrations: name and
+/// GitHub link. None yet (hidden while empty).
+pub(crate) const OFFICIAL: &[(&str, &str)] = &[];
+
+/// Whether a manifest is official: no signature, no; Aflos's, yes; any
+/// other signature, refused (it was tampered with, or isn't Aflos's).
+pub(crate) fn official(manifest_text: &str, signature: Option<&str>) -> Result<bool, String> {
+    official_with(OFFICIAL_KEY, manifest_text, signature)
+}
+
+fn official_with(key: &str, manifest_text: &str, signature: Option<&str>) -> Result<bool, String> {
+    match signature {
+        None => Ok(false),
+        Some(sig) if signing::verify(manifest_text, sig, key) => Ok(true),
+        Some(_) => Err(
+            "it says it's an official Aflos integration, but its signature doesn't match; refused"
+                .into(),
+        ),
+    }
+}
+
+/// Whether an installed integration is official (its files, as installed).
+pub(crate) fn installed_official(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join(manifest::FILE)).unwrap_or_default();
+    let sig = std::fs::read_to_string(dir.join(signing::FILE)).ok();
+    official(&text, sig.as_deref()).unwrap_or(false)
 }
 
 /// The file beside an installed integration naming its GitHub repository.
@@ -298,8 +360,11 @@ pub(crate) fn install(prepared: &Prepared, root: &Path) -> Result<Entry, String>
     }
     let _ = std::fs::remove_dir_all(&program_dir);
     std::fs::rename(&staging, &program_dir).map_err(|e| e.to_string())?;
-    let text = toml::to_string(m).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(manifest::FILE), text).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(manifest::FILE), &prepared.manifest_text).map_err(|e| e.to_string())?;
+    match &prepared.signature {
+        Some(sig) => std::fs::write(dir.join(signing::FILE), sig).map_err(|e| e.to_string())?,
+        None => drop(std::fs::remove_file(dir.join(signing::FILE))),
+    }
     // Where it came from, to check for its updates; a zip has nowhere.
     match &prepared.from {
         Source::GitHub { owner, repo, .. } => {
@@ -530,8 +595,12 @@ mod tests {
             ),
             ("bin/echo", b"x"),
         ]);
+        let text = manifest_for_here(&"a".repeat(64));
         let mut prepared = Prepared {
-            manifest: Manifest::parse(&manifest_for_here(&"a".repeat(64))).unwrap(),
+            manifest: Manifest::parse(&text).unwrap(),
+            manifest_text: text,
+            signature: None,
+            official: false,
             from: Source::GitHub {
                 owner: "ann".into(),
                 repo: "echo".into(),
@@ -550,6 +619,40 @@ mod tests {
         prepared.from = Source::Zip(dir.join("echo.zip"));
         install(&prepared, &root).unwrap();
         assert_eq!(source_of(&installed), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn official_means_signed_by_aflos_and_a_bad_signature_is_refused() {
+        let secret = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+        let key = signing::public_of(secret).unwrap();
+        let text = manifest_for_here(&"a".repeat(64));
+        let sig = signing::sign(&text, secret).unwrap();
+        assert_eq!(
+            official_with(&key, &text, None),
+            Ok(false),
+            "unsigned: a community one"
+        );
+        assert_eq!(official_with(&key, &text, Some(&sig)), Ok(true));
+        let tampered = text.replace("Echo", "Evil");
+        let err = official_with(&key, &tampered, Some(&sig)).unwrap_err();
+        assert!(err.contains("signature doesn't match"), "{err}");
+        // Someone else's signature is refused too, not taken as unsigned.
+        assert!(official_with(OFFICIAL_KEY, &text, Some(&sig)).is_err());
+        // A zip carrying a bad signature is refused before anything installs.
+        let dir = temp("signed");
+        let zip = zip_of(&[
+            (manifest::FILE, tampered.as_bytes()),
+            (signing::FILE, sig.as_bytes()),
+            ("bin/echo", b"x"),
+        ]);
+        let path = dir.join("evil.zip");
+        std::fs::write(&path, zip).unwrap();
+        assert!(
+            from_zip(path)
+                .unwrap_err()
+                .contains("signature doesn't match")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -134,7 +134,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
   pinned release; Update asks again if permissions changed (T4); turn off
   and remove (T5). **Accept:** tests with two echo releases: no update
   without pressing; changed permissions ask again; remove leaves nothing.
-- [ ] **Task 14: official integrations.** Signature check and the
+- [x] **Task 14: official integrations.** Signature check and the
   **Official** mark; Settings → Integrations lists official ones from a
   list built into Aflos (empty until the first one exists, and hidden while
   empty). **Accept:** a signed echo shows Official; a tampered one is
@@ -308,6 +308,20 @@ the parity list passes again.
   nothing new goes straight in; one asking for more shows the consent card
   again. Turn off and Remove came with Task 5. Not tested against GitHub
   (versions, the re-consent rule and the source file are).
+- **Task 14:** signatures are Ed25519 over the manifest file's exact text,
+  in `aflos-integration.toml.sig` (128 hex digits) beside it, in a release
+  or inside a zip (`aflos-integration/src/signing.rs`). Aflos's public key
+  is built in (`install::OFFICIAL_KEY`); the maintainer's private key was
+  made with `aflos-integration-sign keygen` and lives only in
+  `~/.config/aflos/official-signing.key` on their machine (back it up
+  offline; never in a repo). `aflos-integration-sign sign` makes a
+  release's .sig. A valid signature shows "Official" on the consent card
+  (in place of the warning) and in the installed list; a signature that
+  doesn't match is refused, not taken as unsigned. Installs keep the
+  manifest's text as it came, so the mark survives. `install::OFFICIAL`
+  lists official integrations (empty, so hidden, until the first one).
+  Not done: Windows code signing of official programs (it needs a paid
+  certificate in the maintainer's name).
 
 ## Changes while planning
 

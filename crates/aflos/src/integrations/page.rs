@@ -57,6 +57,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
     .padding([8, 14]);
     let box_ = column![
         ui::section("install", p),
+        official_list(state),
         row![
             text_input(
                 "https://github.com/someone/their-integration",
@@ -104,7 +105,14 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         let mut line = row![
             column![
                 ui::sans(name, 14.0, Weight::Semibold, p.text_bright()),
-                ui::mono(format!("{} · {version}", entry.id), 11.0, p.text_muted()),
+                ui::mono(
+                    match install::installed_official(&super::dir(&entry.id)) {
+                        true => format!("{} · {version} · official", entry.id),
+                        false => format!("{} · {version}", entry.id),
+                    },
+                    11.0,
+                    p.text_muted()
+                ),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -202,20 +210,27 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
         );
     }
     col = col.push(asks);
-    let warn = p.warning();
-    col = col.push(
-        container(
-            text(format!(
-                "Made by someone else, not checked by Aflos. It can read the chats it connects to. Aflos only hands it what's listed above, but it's a program on your computer: install it only if you trust {publisher}."
-            ))
-            .size(13)
-            .color(p.text()),
+    // Official ones are signed by Aflos (spec T6); the rest get the warning.
+    let (warn, note) = if prepared.official {
+        (
+            p.success(),
+            "Official Aflos integration: signed by Aflos, and supported by Aflos.".to_string(),
         )
-        .padding([10, 12])
-        .style(move |_| container::Style {
-            border: iced::border::rounded(8).color(warn).width(1),
-            ..container::Style::default()
-        }),
+    } else {
+        (
+            p.warning(),
+            format!(
+                "Made by someone else, not checked by Aflos. It can read the chats it connects to. Aflos only hands it what's listed above, but it's a program on your computer: install it only if you trust {publisher}."
+            ),
+        )
+    };
+    col = col.push(
+        container(text(note).size(13).color(p.text()))
+            .padding([10, 12])
+            .style(move |_| container::Style {
+                border: iced::border::rounded(8).color(warn).width(1),
+                ..container::Style::default()
+            }),
     );
     col = col.push(
         row![
@@ -484,4 +499,27 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
             ],
         ],
     )
+}
+
+/// The official integrations Aflos lists (spec Q2), each a press away from
+/// its consent card. Nothing while there are none.
+fn official_list<'a>(state: &'a App) -> Element<'a, Message> {
+    let p = &state.palette;
+    if install::OFFICIAL.is_empty() {
+        return Space::new().into();
+    }
+    let mut col = column![ui::mono("OFFICIAL", 11.0, p.text_muted())].spacing(4);
+    for (name, link) in install::OFFICIAL {
+        col = col.push(
+            row![
+                ui::sans(*name, 14.0, Weight::Normal, p.text_bright()).width(Length::Fill),
+                button(ui::sans("Install", 13.0, Weight::Normal, p.accent()))
+                    .on_press(act(Act::InstallOfficial(link.to_string())))
+                    .padding([4, 10])
+                    .style(flat_button_style(p)),
+            ]
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    col.into()
 }

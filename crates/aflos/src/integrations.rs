@@ -511,11 +511,13 @@ pub(crate) enum Act {
     InstallLink(String),
     /// Fetch what the link names, for the person to look at.
     InstallFromLink,
+    /// One of Aflos's official integrations, by its link.
+    InstallOfficial(String),
     /// Choose a zip on this computer.
     InstallPickZip,
     InstallZipPicked(Option<PathBuf>),
     /// Fetched and checked (or why not): it waits for a yes.
-    InstallPrepared(Result<install::Prepared, String>),
+    InstallPrepared(Result<Box<install::Prepared>, String>),
     /// Yes: put it in place and run it.
     InstallConfirm,
     InstallCancel,
@@ -528,7 +530,7 @@ pub(crate) struct InstallUi {
     pub link: String,
     pub busy: bool,
     /// Fetched, waiting for the person's yes.
-    pub pending: Option<install::Prepared>,
+    pub pending: Option<Box<install::Prepared>>,
     /// The last outcome, and whether it's a problem.
     pub note: Option<(String, bool)>,
     /// Newer releases found, by id: their version.
@@ -607,11 +609,15 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
             };
             (all.install.busy, all.install.note, all.install.pending) = (true, None, None);
             return Task::perform(install::from_github(link), |r| {
-                Message::Integrations(Act::InstallPrepared(r))
+                Message::Integrations(Act::InstallPrepared(r.map(Box::new)))
             });
         }
         Act::Rescue(open) => all.rescue_open = open,
         Act::InstallLink(link) => all.install.link = link,
+        Act::InstallOfficial(link) => {
+            all.install.link = link;
+            return self::act(state, Act::InstallFromLink);
+        }
         Act::InstallFromLink => {
             let link = all.install.link.trim().to_owned();
             if link.is_empty() || all.install.busy {
@@ -619,7 +625,7 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
             }
             (all.install.busy, all.install.note, all.install.pending) = (true, None, None);
             return Task::perform(install::from_github(link), |r| {
-                Message::Integrations(Act::InstallPrepared(r))
+                Message::Integrations(Act::InstallPrepared(r.map(Box::new)))
             });
         }
         Act::InstallPickZip => {
@@ -640,7 +646,9 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()))
             };
-            return Task::perform(read, |r| Message::Integrations(Act::InstallPrepared(r)));
+            return Task::perform(read, |r| {
+                Message::Integrations(Act::InstallPrepared(r.map(Box::new)))
+            });
         }
         Act::InstallPrepared(result) => {
             all.install.busy = false;
