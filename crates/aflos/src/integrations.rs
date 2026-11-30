@@ -83,6 +83,8 @@ pub(crate) struct Integrations {
     pub join_link: String,
     /// Each one's settings (its settings page), by id: kept in its folder.
     pub settings: HashMap<String, BTreeMap<String, serde_json::Value>>,
+    /// Installing one: Settings → Integrations.
+    pub install: InstallUi,
 }
 
 impl Integrations {
@@ -185,6 +187,12 @@ pub(crate) fn bundled_discord(helper: PathBuf, data: String, wrapper: &[String])
 
 /// The bundled Discord integration's id.
 pub(crate) const DISCORD: &str = "aflos.discord";
+
+/// An installed integration's manifest (none for a bundled or configured one).
+pub(crate) fn installed_manifest(id: &str) -> Option<aflos_integration::manifest::Manifest> {
+    let text = std::fs::read_to_string(dir(id).join(aflos_integration::manifest::FILE)).ok()?;
+    toml::from_str(&text).ok()
+}
 
 /// The bundled WhatsApp integration's id.
 pub(crate) const WHATSAPP: &str = "aflos.whatsapp";
@@ -417,6 +425,30 @@ pub(crate) enum Act {
     Setting(String, String, serde_json::Value),
     /// A text setting being typed: kept, sent when it's submitted.
     SettingDraft(String, String, String),
+    /// The install box's link changed.
+    InstallLink(String),
+    /// Fetch what the link names, for the person to look at.
+    InstallFromLink,
+    /// Choose a zip on this computer.
+    InstallPickZip,
+    InstallZipPicked(Option<PathBuf>),
+    /// Fetched and checked (or why not): it waits for a yes.
+    InstallPrepared(Result<install::Prepared, String>),
+    /// Yes: put it in place and run it.
+    InstallConfirm,
+    InstallCancel,
+    Installed(Result<Entry, String>),
+}
+
+/// Settings → Integrations' install box.
+#[derive(Debug, Default)]
+pub(crate) struct InstallUi {
+    pub link: String,
+    pub busy: bool,
+    /// Fetched, waiting for the person's yes.
+    pub pending: Option<install::Prepared>,
+    /// The last outcome, and whether it's a problem.
+    pub note: Option<(String, bool)>,
 }
 
 pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
@@ -428,6 +460,75 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
         Act::Field(name, value) => drop(all.form.insert(name, value)),
         Act::Code(code) => all.code = code,
         Act::JoinLink(link) => all.join_link = link,
+        Act::InstallLink(link) => all.install.link = link,
+        Act::InstallFromLink => {
+            let link = all.install.link.trim().to_owned();
+            if link.is_empty() || all.install.busy {
+                return Task::none();
+            }
+            (all.install.busy, all.install.note, all.install.pending) = (true, None, None);
+            return Task::perform(install::from_github(link), |r| {
+                Message::Integrations(Act::InstallPrepared(r))
+            });
+        }
+        Act::InstallPickZip => {
+            let pick = async {
+                let file = rfd::AsyncFileDialog::new()
+                    .add_filter("Aflos integration", &["zip"])
+                    .pick_file()
+                    .await?;
+                Some(file.path().to_path_buf())
+            };
+            return Task::perform(pick, |p| Message::Integrations(Act::InstallZipPicked(p)));
+        }
+        Act::InstallZipPicked(None) => {}
+        Act::InstallZipPicked(Some(path)) => {
+            (all.install.busy, all.install.note, all.install.pending) = (true, None, None);
+            let read = async move {
+                tokio::task::spawn_blocking(move || install::from_zip(path))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            };
+            return Task::perform(read, |r| Message::Integrations(Act::InstallPrepared(r)));
+        }
+        Act::InstallPrepared(result) => {
+            all.install.busy = false;
+            match result {
+                Ok(prepared) => all.install.pending = Some(prepared),
+                Err(why) => all.install.note = Some((format!("Couldn't install it: {why}"), true)),
+            }
+        }
+        Act::InstallCancel => all.install.pending = None,
+        Act::InstallConfirm => {
+            let Some(prepared) = all.install.pending.take() else {
+                return Task::none();
+            };
+            all.install.busy = true;
+            let root = data_dir().join("integrations");
+            let put = async move {
+                tokio::task::spawn_blocking(move || install::install(&prepared, &root))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            };
+            return Task::perform(put, |r| Message::Integrations(Act::Installed(r)));
+        }
+        Act::Installed(result) => {
+            all.install.busy = false;
+            match result {
+                Ok(entry) => {
+                    let name = entry.id.clone();
+                    all.add(entry);
+                    all.install.link.clear();
+                    all.install.note = Some((
+                        format!("Installed {name}. It's starting; sign in from Accounts."),
+                        false,
+                    ));
+                    let entries = all.entries.clone();
+                    crate::persist(|c| c.integrations = entries);
+                }
+                Err(why) => all.install.note = Some((format!("Couldn't install it: {why}"), true)),
+            }
+        }
         Act::SettingDraft(id, key, text) => {
             let map = all
                 .settings
@@ -500,6 +601,15 @@ impl Integrations {
         if off {
             self.live.remove(id);
         }
+    }
+
+    /// Adds an installed one, or replaces its older copy (restarting it).
+    pub fn add(&mut self, entry: Entry) {
+        match self.entries.iter_mut().find(|e| e.id == entry.id) {
+            Some(old) => *old = entry.clone(),
+            None => self.entries.push(entry.clone()),
+        }
+        *self.generation.entry(entry.id).or_default() += 1;
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -725,6 +835,8 @@ pub(crate) fn rail_tiles<'a>(
 
 pub(crate) mod calls;
 pub(crate) mod chats;
+pub(crate) mod install;
+pub(crate) mod page;
 mod panel;
 pub(crate) mod panes;
 pub(crate) use panel::panel;
