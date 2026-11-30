@@ -607,3 +607,38 @@ fn an_installed_one_gets_what_its_card_listed() {
     assert_eq!(granted_for("test.int.not-installed").len(), 5);
     assert!(granted_for("test.int.not-installed").contains(&Permission::Screen));
 }
+
+#[test]
+fn a_start_after_trouble_pauses_and_asks() {
+    let entry = |id: &str| Entry {
+        id: id.into(),
+        program: "/bin/true".into(),
+        args: vec![],
+        off: false,
+    };
+    // The one Aflos crashed handling is paused and asked about; the rest run.
+    let mut all = Integrations::new(vec![entry("org.a"), entry("org.b")]);
+    all.start_up(rescue::StartUp {
+        crashed: Some("org.b".into()),
+        safe: false,
+    });
+    assert_eq!(all.crashed.as_deref(), Some("org.b"));
+    assert_eq!(
+        all.paused,
+        std::collections::HashSet::from(["org.b".to_string()])
+    );
+    // A safe start pauses them all, and says so.
+    let mut all = Integrations::new(vec![entry("org.a"), entry("org.b")]);
+    all.start_up(rescue::StartUp {
+        crashed: None,
+        safe: true,
+    });
+    assert!(all.safe && all.paused.len() == 2 && all.crashed.is_none());
+    // A name that's no longer installed isn't asked about.
+    let mut all = Integrations::new(vec![entry("org.a")]);
+    all.start_up(rescue::StartUp {
+        crashed: Some("org.gone".into()),
+        safe: false,
+    });
+    assert!(all.crashed.is_none() && all.paused.is_empty());
+}

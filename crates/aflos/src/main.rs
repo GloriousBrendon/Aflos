@@ -1469,7 +1469,17 @@ fn boot() -> (App, Task<Message>) {
         start_app(&mut app)
     };
     let check = Task::done(Message::CheckUpdate(false));
-    (app, Task::batch([task, open_window(), check]))
+    // A crash while handling an integration is named on the next start; two
+    // unnamed start-up crashes, or `--safe`, start them paused (spec T8, T9).
+    let rescue = data_dir().join("integrations");
+    integrations::rescue::install_hook(rescue.clone());
+    let safe = std::env::args().any(|a| a == "--safe");
+    app.integrations
+        .start_up(integrations::rescue::on_start(&rescue, safe));
+    let fine = Task::perform(tokio::time::sleep(integrations::rescue::STEADY), |()| {
+        Message::Integrations(integrations::Act::StartedFine)
+    });
+    (app, Task::batch([task, open_window(), check, fine]))
 }
 
 /// Starts the app proper: the session, and Matrix in the background when it
@@ -4225,6 +4235,15 @@ fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
         layers = layers.push(rain::background(&state.palette, state.rain_time, state.extras.animation));
     }
     layers = layers.push(content);
+    // An integration's trouble (spec T8 to T10): asked before it runs, and
+    // reachable from the sign-in screen.
+    if !mesh_ui::open(state) {
+        layers = layers.push(integrations::page::rescue(state));
+    } else if let Some(id) = &state.integrations.crashed {
+        layers = layers.push(integrations::page::crash_dialog(state, id));
+    } else if state.integrations.safe {
+        layers = layers.push(integrations::page::safe_notice(state));
+    }
     if state.drop_hover {
         layers = layers.push(drop_overlay(state));
     }
@@ -5443,6 +5462,12 @@ fn web_presence(state: &App, chat: &WebChat) -> Option<(String, bool)> {
 }
 
 fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
+    // Drawing an integration's chat: a crash here is named on the next start.
+    let _handling = session
+        .web_chat
+        .as_ref()
+        .and_then(|c| state.integrations.id_of(c.network))
+        .map(integrations::rescue::handling);
     if let Some(settings) = mesh_spaces::settings(session, state) {
         return settings;
     }
