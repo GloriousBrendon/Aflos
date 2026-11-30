@@ -341,12 +341,6 @@ pub struct Config {
     /// Command the 🎧 button runs instead (e.g. a script that shows a voice
     /// window); wins over `discord_voice_url`.
     pub discord_voice_command: Option<String>,
-    /// What the bundled Discord integration (`aflos-dc`) runs under, as a command
-    /// line Aflos appends the helper and its arguments to: e.g. something that
-    /// enters the VPN's network namespace, so Discord's chat, voice and media
-    /// all go through it, as with the engine browser. Fails closed: if it
-    /// can't start, Discord stays offline rather than going direct.
-    pub discord_native_wrapper: Option<Vec<String>>,
     /// Read gaps/border/rounding from hyprland.conf (default on).
     pub layout_from_hyprland: Option<bool>,
     /// A picture behind the panes (shows in the gaps, and faintly through translucent panes).

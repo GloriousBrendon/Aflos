@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **WhatsApp and Discord are no longer built in.** Signing in to personal
+  WhatsApp and Discord accounts from another app is against their terms of
+  service, so they were removed (`aflos-wa`, `aflos-dc`, `aflos-media`); the
+  code stays in this repository's history. If you used them, Aflos says so
+  once and leaves their old folders as they were. Matrix, and Matrix bridges
+  such as mautrix-discord, keep working.
+- **Integrations.** Other networks plug in as integrations: install one in
+  Settings → Integrations from a GitHub link or a zip. Aflos shows what it
+  asks for first, checks it, asks again when an update wants more, and marks
+  the ones Aflos signs as Official. If one makes Aflos close, the next start
+  names it and offers to remove it, also from the sign-in screen.
+- The `discord_native_wrapper` setting is gone with the Discord helper.
+
 ## 0.6.4
 
 - Your picture at the bottom left is the one you saved in your Aflos

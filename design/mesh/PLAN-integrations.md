@@ -142,12 +142,12 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
 
 ### Phase 4: the split (0.7.0)
 
-- [ ] **Task 15: the private copies.** `aflos-wa`, `aflos-dc` and
+- [x] **Task 15: the private copies.** `aflos-wa`, `aflos-dc` and
   `aflos-media` copied to `~/Documents/Integrations/` as local git
   repositories, each with a manifest and a script that builds its zips.
   **Accept:** both install from their zips into a copy of Aflos with them
   removed, and keep the sign-in from a 0.6.x install (M1's data move).
-- [ ] **Task 16: removal.** Delete `aflos-wa/`, `aflos-dc/`, `aflos-media/`
+- [x] **Task 16: removal.** Delete `aflos-wa/`, `aflos-dc/`, `aflos-media/`
   and the WhatsApp and Discord parts of release.yml, ci.yml, build.ps1,
   PKGBUILD and `aflos-chat.install`; rename `crates/aflos-discord` to
   `crates/aflos-mesh`. The first-start notice (M1). README and CHANGELOG
@@ -322,6 +322,24 @@ the parity list passes again.
   lists official integrations (empty, so hidden, until the first one).
   Not done: Windows code signing of official programs (it needs a paid
   certificate in the maintainer's name).
+- **Task 15:** one local repository, `~/Documents/Integrations` (no
+  remote), holding the three folders, not three: they build together.
+  They depend on `aflos-integration` from Aflos's `main` on GitHub (the
+  repository is public), pinned by each lock file. `build.py aflos-wa|dc`
+  builds a zip with its manifest inside (ids `private.whatsapp`,
+  `private.discord`, so they never collide with an official id). Discord's
+  zip starts through `aflos-dc-vpn`, which runs it in `discord-voice` and
+  refuses to start without it, as `discord_native_wrapper` did. M1's data
+  move is in each helper: on its first start it renames 0.6's
+  `<data>/whatsapp` (or `discord`) to its integration folder. Found on the
+  way: zips lost their files' runnable bit (fixed in #54).
+- **Task 16:** besides the plan's list, the Windows installer deletes the
+  old `aflos-wa.exe`/`aflos-dc.exe`, `install-linux.sh` removes the old
+  binaries, `aflos-chat.install` removes the old Discord link, and
+  `installer/opus-static.cmake` went (only the helpers used it). The
+  notice (M1) shows once when 0.6 left a `whatsapp` or `discord` folder
+  and nothing is installed; their folders aren't touched. The required CI
+  checks for the removed folders were dropped from main's ruleset.
 
 ## Changes while planning
 

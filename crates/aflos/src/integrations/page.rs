@@ -362,6 +362,29 @@ pub(crate) fn safe_notice<'a>(state: &'a App) -> Element<'a, Message> {
     dialog(state, body)
 }
 
+/// WhatsApp and Discord are no longer built in (spec M1), said once to
+/// someone who used them in 0.6.
+pub(crate) fn moved_notice<'a>(state: &'a App) -> Element<'a, Message> {
+    let (p, l) = (&state.palette, &state.layout);
+    let body = column![
+        ui::sans("WhatsApp and Discord are no longer built in", 17.0, Weight::Semibold, p.text_bright()),
+        text("Signing in to personal WhatsApp and Discord accounts from another app is against their terms of service, so Aflos 0.7 took them out. Your Aflos network and Matrix chats are unchanged, and Matrix bridges keep working. Other networks can come back as integrations: Settings → Integrations. Your old WhatsApp and Discord folders were left as they were.")
+            .size(13)
+            .color(p.text()),
+        row![
+            Space::new().width(Length::Fill),
+            ui::primary_button(
+                ui::sans("OK", 13.0, Weight::Semibold, p.accent_text()),
+                Some(act(Act::MovedSeen)),
+                p,
+                l
+            )
+            .padding([8, 14]),
+        ],
+    ];
+    dialog(state, body)
+}
+
 /// Each paused integration with its Start.
 fn paused_list<'a>(state: &'a App) -> Element<'a, Message> {
     let p = &state.palette;
