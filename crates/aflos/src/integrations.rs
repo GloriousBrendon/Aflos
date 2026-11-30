@@ -57,6 +57,8 @@ pub(crate) struct Live {
     pub sources: Option<Vec<crate::ShareChoice>>,
     /// Sections' member lists, once asked for.
     pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
+    /// What it may use (spec T3): what its consent card listed.
+    pub granted: Vec<aflos_integration::Permission>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +114,13 @@ impl Integrations {
 
     /// Sends a command to the integration behind `network`; its id, or
     /// `None` if it isn't running.
+    /// Whether the integration behind `network` may use `permission`.
+    pub fn allows(&self, network: Network, permission: aflos_integration::Permission) -> bool {
+        self.live
+            .values()
+            .any(|l| l.network == Some(network) && l.granted.contains(&permission))
+    }
+
     pub fn live_mut(&mut self, network: Network) -> Option<&mut Live> {
         self.live.values_mut().find(|l| l.network == Some(network))
     }
@@ -188,6 +197,16 @@ pub(crate) fn bundled_discord(helper: PathBuf, data: String, wrapper: &[String])
 /// The bundled Discord integration's id.
 pub(crate) const DISCORD: &str = "aflos.discord";
 
+/// What an integration may use: an installed one, what its consent card
+/// listed; a bundled or configured one (no card), everything.
+pub(crate) fn granted_for(id: &str) -> Vec<aflos_integration::Permission> {
+    use aflos_integration::Permission::*;
+    match installed_manifest(id) {
+        Some(m) => m.permissions,
+        None => vec![Microphone, Camera, Screen, Notifications, Files],
+    }
+}
+
 /// An installed integration's manifest (none for a bundled or configured one).
 pub(crate) fn installed_manifest(id: &str) -> Option<aflos_integration::manifest::Manifest> {
     let text = std::fs::read_to_string(dir(id).join(aflos_integration::manifest::FILE)).ok()?;
@@ -223,7 +242,7 @@ fn events((entry, _): &(Entry, u32)) -> impl iced::futures::Stream<Item = Messag
                 aflos: env!("CARGO_PKG_VERSION").into(),
                 data_dir: dir.join("data"),
                 files_dir: dir.join("files"),
-                granted: Vec::new(),
+                granted: granted_for(&entry.id),
                 settings: load_settings(&dir),
             };
             let _ = std::fs::create_dir_all(&hello.files_dir);
@@ -328,6 +347,7 @@ impl Integrations {
         match update {
             Update::Started(handle) => live.handle = Some(handle),
             Update::Report(Report::Ready(back)) => {
+                live.granted = granted_for(&id);
                 self.settings
                     .entry(id.clone())
                     .or_insert_with(|| load_settings(&dir(&id)));

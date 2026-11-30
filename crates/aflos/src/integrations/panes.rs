@@ -143,10 +143,12 @@ pub(crate) fn section_pane<'a>(
         && !section.rooms.is_empty()
     {
         let here = live.voice.room.as_deref().filter(|_| live.voice.connected);
+        let may_join = super::calls::allowed(live).is_some();
         list = list.push(ui::section("voice", p)).push(super::calls::rooms(
             &section.rooms,
             network,
             here,
+            may_join,
             p,
             l,
         ));

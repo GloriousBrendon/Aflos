@@ -118,7 +118,7 @@ Go Live stream, invites, 2FA sign-in. Phase 3 starts once this passes.
   **Accept:** echo installs from a test release and from its zip; a wrong
   checksum, a missing platform and a newer protocol than Aflos speaks are
   each refused with a plain message.
-- [ ] **Task 12: consent and permissions.** The consent screen (T2) with
+- [x] **Task 12: consent and permissions.** The consent screen (T2) with
   the unofficial warning; granted permissions kept; Aflos hands over only
   what's granted (no camera frames without camera). **Accept:** unit
   tests: a denied permission's blocks stay hidden.
@@ -282,6 +282,13 @@ the parity list passes again.
   checksum to check (the person chose it). Installed integrations join
   config.toml's list. Not tested against GitHub itself (no network in
   tests): links, checksums, zips and installs are.
+- **Task 12:** an installed integration is granted what its consent card
+  listed (its manifest's permissions, read back from its folder); a
+  bundled or configured one, which had no card, everything. Its hello
+  carries them. Without the microphone it has no calls here (no call
+  buttons, bars, rings or joining rooms); camera and screen controls need
+  theirs; notifications need Notifications; sending and opening files
+  need Files.
 
 ## Changes while planning
 
