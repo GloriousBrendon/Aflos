@@ -443,6 +443,27 @@ async fn handle(
                 });
             }
         }
+        // (channel, file name, kind, base64 bytes, caption): answers dcFileSent.
+        "sendFile" => {
+            if let (Some(cid), Some(name), Some(mime), Some(data)) = (arg(0), arg(1), arg(2), arg(3)) {
+                let caption = arg(4).unwrap_or_default().to_owned();
+                let (rest, cid, name, mime, data) = (rest.clone(), cid.to_owned(), name.to_owned(), mime.to_owned(), data.to_owned());
+                tokio::spawn(async move {
+                    use base64::Engine as _;
+                    let sent = match base64::engine::general_purpose::STANDARD.decode(&data) {
+                        Ok(bytes) => rest.send_file(&cid, &name, &mime, bytes, &caption).await,
+                        Err(e) => Err(format!("the file didn't arrive whole: {e}")),
+                    };
+                    match sent {
+                        Ok(()) => emit("dcFileSent", &json!({})),
+                        Err(e) => {
+                            log::warn!("sendFile: {e}");
+                            emit("dcFileSent", &json!({ "error": e }));
+                        }
+                    }
+                });
+            }
+        }
         "fetchMedia" => {
             if let Some(url) = arg(0) {
                 let (rest, url) = (rest.clone(), url.to_owned());

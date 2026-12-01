@@ -45,6 +45,7 @@ async fn main() {
             }
             aflos_discord::Event::Notify(n) => println!("notify: {}: {}", n.title, n.body),
             aflos_discord::Event::Media { url, bytes } => println!("media {url}: {:?}", bytes.map(|b| b.len())),
+            aflos_discord::Event::FileSent(r) => println!("file sent: {r:?}"),
             aflos_discord::Event::Disconnected => println!("disconnected"),
         }
     }

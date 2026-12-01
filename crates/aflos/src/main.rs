@@ -689,7 +689,8 @@ enum DropTarget {
 
 fn drop_target(session: &Session) -> DropTarget {
     match &session.web_chat {
-        Some(chat) if chat.network == Network::Discord => DropTarget::NoFiles("Discord"),
+        // Only the native helper sends files; the engine browser can't.
+        Some(chat) if chat.network == Network::Discord && discord_native().is_none() => DropTarget::NoFiles("Discord"),
         Some(chat) => DropTarget::Chat(chat.name.clone()),
         None => match &session.selected_room {
             Some(id) => DropTarget::Chat(
@@ -2895,6 +2896,9 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         session.dc_video_used = Some(used);
                     }
                 }
+                aflos_discord::Event::FileSent(result) => {
+                    return update(state, Message::AttachmentSent(result));
+                }
                 aflos_discord::Event::Disconnected => {
                     state.video.retain(|id, _| id.starts_with("wa-"));
                     state.discord = None;
@@ -4790,10 +4794,14 @@ fn send_message(state: &mut App) -> Task<Message> {
                     }
                     None => session.status = Some("WhatsApp isn't running, so this can't be sent.".to_string()),
                 },
-                Some(chat) if chat.network == Network::Discord => {
-                    session.status = Some("Sending files to Discord isn't ready yet — only WhatsApp and Matrix.".to_string());
-                    let _ = chat;
-                }
+                Some(chat) if chat.network == Network::Discord => match &state.discord {
+                    Some(engine) if discord_native().is_some() => {
+                        engine.send_file(&chat.id, &attachment.filename, &attachment.mime, &attachment.data, &caption);
+                        session.sending_attachment = true;
+                    }
+                    Some(_) => session.status = Some("Discord chats can't take files in Aflos yet.".to_string()),
+                    None => session.status = Some("Discord isn't running, so this can't be sent.".to_string()),
+                },
                 Some(chat) if chat.network == Network::Mesh => match (&state.mesh.node, mesh_dm::staged(&attachment)) {
                     (Some(node), Ok((path, preview))) => {
                         mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), preview.as_deref().map(|p| p.to_string_lossy()).as_deref());

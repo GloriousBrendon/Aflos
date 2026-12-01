@@ -23,7 +23,7 @@ flate2 = "1"
 futures-util = "0.3"
 log = "0.4"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
 ringbuf = "0.5"
 rsa = "0.9"
 serde = { version = "1", features = ["derive"] }

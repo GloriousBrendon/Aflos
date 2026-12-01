@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.5
+
+- Discord chats take files: pick, paste or drop a file and it sends,
+  with what you typed as its message. Discord's own size limit applies
+  (10 MB without Nitro); a file over it says so.
+
 ## 0.6.4
 
 - Your picture at the bottom left is the one you saved in your Aflos

@@ -47,6 +47,8 @@ pub enum Event {
         id: String,
         user: String,
     },
+    /// How an `Engine::send_file` went (native helper only).
+    FileSent(std::result::Result<(), String>),
     /// Lost it (browser closed, page gone); reconnects on its own.
     Disconnected,
 }
@@ -140,6 +142,13 @@ impl Engine {
     /// and the rest itself).
     pub fn send_message(&self, channel_id: &str, content: &str) {
         self.call("send", &[channel_id, content]);
+    }
+    /// Sends a file with `caption` as its message (native helper only);
+    /// answers with `Event::FileSent`.
+    pub fn send_file(&self, channel_id: &str, filename: &str, content_type: &str, data: &[u8], caption: &str) {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(data);
+        self.call("sendFile", &[channel_id, filename, content_type, &b64, caption]);
     }
     /// Downloads a Discord picture through the client's own network (the VPN
     /// on Linux); answers with `Event::Media`.
@@ -485,6 +494,13 @@ fn binding_event(name: &str, payload: &str) -> Option<Event> {
         "meshVideo" => engine::video(payload).map(Event::Video),
         "dcVideoQuality" => serde_json::from_str(payload).ok().map(Event::VideoQuality),
         "meshLogin" => serde_json::from_str(payload).ok().map(Event::SignIn),
+        "dcFileSent" => {
+            let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+            Some(Event::FileSent(match v["error"].as_str() {
+                Some(e) => Err(e.to_owned()),
+                None => Ok(()),
+            }))
+        }
         "meshDmOpened" => {
             let v: serde_json::Value = serde_json::from_str(payload).ok()?;
             Some(Event::DmOpened {
@@ -530,6 +546,16 @@ mod tests {
         };
         assert_eq!(sign_in(r#"{"state":"code"}"#), SignIn::Code);
         assert_eq!(sign_in(r#"{"state":"failed","error":"nope"}"#), SignIn::Failed { error: "nope".into() });
+    }
+
+    #[test]
+    fn decodes_file_sent() {
+        let sent = |payload: &str| match binding_event("dcFileSent", payload) {
+            Some(Event::FileSent(result)) => result,
+            other => panic!("not file sent: {other:?}"),
+        };
+        assert_eq!(sent("{}"), Ok(()));
+        assert_eq!(sent(r#"{"error":"too big"}"#), Err("too big".into()));
     }
 
     #[test]
