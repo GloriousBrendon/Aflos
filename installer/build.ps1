@@ -35,10 +35,15 @@ try {
                 $oldToolchain = $env:CMAKE_TOOLCHAIN_FILE
                 $env:CMAKE_TOOLCHAIN_FILE = "$PSScriptRoot\opus-static.cmake" -replace '\\', '/'
                 try {
-                    # Its build script doesn't rerun when this variable changes: rebuild Opus.
-                    cargo clean --release --target $target -p $opus
-                    if ($LASTEXITCODE) { throw "cargo clean failed in $dir" }
+                    # Its build script doesn't rerun when this variable changes: rebuild Opus,
+                    # once. The marker says this target folder's Opus is already the static one.
+                    $static = "$dir\target\$target\release\.opus-static"
+                    if (-not (Test-Path $static)) {
+                        cargo clean --release --target $target -p $opus
+                        if ($LASTEXITCODE) { throw "cargo clean failed in $dir" }
+                    }
                     cargo build --release --target $target
+                    if (-not $LASTEXITCODE) { New-Item -ItemType File -Force $static | Out-Null }
                 } finally { $env:CMAKE_TOOLCHAIN_FILE = $oldToolchain }
             }
             else { cargo build --release --target $target }

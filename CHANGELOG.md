@@ -10,6 +10,8 @@
 - Unlocking says which username it wants: your identity's, the same on
   all your devices, not the name you gave a linked device. Linking says
   so too when you pick that device's password.
+- Releases no longer carry copies under Mesh's old name. Mesh 0.3.1
+  can't update itself any more: install Aflos over it by hand.
 
 ## 0.6.5
 
