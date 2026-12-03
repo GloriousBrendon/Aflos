@@ -5,12 +5,20 @@
 # them as the run's "release" artifact, and publishes nothing. mesh-node comes
 # from the public Mesh-Node repo, at the tag matching Aflos's version (v0.4.1
 # for Aflos 0.4.1): tag Mesh-Node first. No local checkout is involved.
+# A dry run of a version Mesh-Node hasn't tagged yet builds Mesh-Node's main.
+#
+# The dependencies' builds are cached (Swatinem/rust-cache). A run can only
+# read the cache of its own ref or of main, never another tag's, so only
+# main's runs save it and tags read it. The scheduled dry run on main keeps
+# it there: GitHub drops a cache nobody has read for 7 days.
 name: release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1,4"
 
 permissions:
   contents: read
@@ -24,13 +32,28 @@ jobs:
         with: { path: Aflos }
       - id: ver
         shell: bash
-        run: echo "v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)
+          node=v$v
+          if [[ $GITHUB_REF != refs/tags/* ]] && ! git ls-remote --exit-code --tags https://github.com/GloriousBrendon/Mesh-Node "refs/tags/v$v" > /dev/null; then
+            node=main
+          fi
+          echo "node=$node" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: GloriousBrendon/Mesh-Node
-          ref: v${{ steps.ver.outputs.v }}
+          ref: ${{ steps.ver.outputs.node }}
           path: Mesh-Node
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          workspaces: |
+            Aflos -> target
+            Aflos/aflos-wa -> target
+            Aflos/aflos-dc -> target
+            Mesh-Node -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: choco install innosetup -y --no-progress
       # build.ps1 is the same script as on your PC (SPEC-packaging P1).
       - run: Aflos\installer\build.ps1
@@ -50,13 +73,28 @@ jobs:
         with: { path: Aflos }
       - id: ver
         shell: bash
-        run: echo "v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)
+          node=v$v
+          if [[ $GITHUB_REF != refs/tags/* ]] && ! git ls-remote --exit-code --tags https://github.com/GloriousBrendon/Mesh-Node "refs/tags/v$v" > /dev/null; then
+            node=main
+          fi
+          echo "node=$node" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: GloriousBrendon/Mesh-Node
-          ref: v${{ steps.ver.outputs.v }}
+          ref: ${{ steps.ver.outputs.node }}
           path: Mesh-Node
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          workspaces: |
+            Aflos -> target
+            Aflos/aflos-wa -> target
+            Aflos/aflos-dc -> target
+            Mesh-Node -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >
           sudo apt-get update && sudo apt-get install -y libasound2-dev
           libopus-dev libpipewire-0.3-dev libspa-0.2-dev clang pkg-config cmake
