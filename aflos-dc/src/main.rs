@@ -129,6 +129,7 @@ async fn show_qr_until_linked(dir: &Path, cmds: &mut mpsc::UnboundedReceiver<Str
                         auth.abort();
                         return true;
                     }
+                    Some(login::Update::Failed(error)) => emit("meshLogin", &json!({ "state": "failed", "error": error })),
                     None => break, // auth task ended (error / socket drop)
                 },
                 line = cmds.recv() => match line {

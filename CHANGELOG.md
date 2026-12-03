@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.7
+
+- Signing in to Discord shows its QR code under the email and password
+  form, for when Discord wants a captcha for the password. Scan it with
+  the Discord app on your phone.
+- If Discord refuses a scanned code, Aflos says why instead of quietly
+  showing a new one.
+
 ## 0.6.6
 
 - With Aflos in the background, the open WhatsApp chat keeps showing new

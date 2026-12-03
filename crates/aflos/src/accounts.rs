@@ -624,7 +624,8 @@ pub(crate) fn first_field(state: &App, id: &str) -> Option<&'static str> {
     }
 }
 
-/// Native Discord: email + password, then a 2FA code if it's on. No phone.
+/// Native Discord: email + password, then a 2FA code if it's on; or its QR
+/// code, for when Discord wants a captcha for the password.
 fn discord_password(state: &App) -> Element<'_, Message> {
     let p = &state.palette;
     let f = &state.dc_sign_in;
@@ -670,6 +671,16 @@ fn discord_password(state: &App) -> Element<'_, Message> {
     );
     if let Some(error) = &f.error {
         form = form.push(text(error).size(12).color(p.danger()));
+    }
+    let code: Option<Element<'_, Message>> = match state.login_qr.get("dc").filter(|_| !f.asking_code) {
+        Some(LoginQr::Png(handle)) => Some(image(handle.clone()).width(140).height(140).into()),
+        Some(LoginQr::Svg(handle)) => Some(svg(handle.clone()).width(140).height(140).into()),
+        None => None,
+    };
+    if let Some(code) = code {
+        form = form
+            .push(text("Or scan this with the Discord app on your phone (Settings, Scan QR Code):").size(12).color(p.text_muted()))
+            .push(container(code).center_x(Length::Fill));
     }
     form.push(text("Aflos talks to Discord directly. Your password goes only to Discord and isn't stored; Aflos keeps the session token on this PC.").size(12).color(p.text_muted()))
         .spacing(10)
