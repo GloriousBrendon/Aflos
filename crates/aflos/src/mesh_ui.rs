@@ -204,6 +204,8 @@ struct Form {
     device_name: String,
     /// The identity arrived; its username. Then only a password is asked.
     received: Option<String>,
+    /// Unlock: "start over on this device" was pressed, and asks once more.
+    forgetting: bool,
     /// The latest `idCheckPassword` verdict and its hint.
     verdict: Option<(bool, String)>,
     /// Sent; waiting for the helper.
@@ -282,6 +284,10 @@ pub(crate) enum Msg {
     BackupPicked(Option<PathBuf>),
     BackupPassword(String),
     Submit,
+    /// Unlock: ask about starting over on this device, or go back.
+    StartOver(bool),
+    /// Unlock: yes, delete this device's copy of the locked identity.
+    Forget,
     CopyId,
     KeepUnlocked(bool),
     Old(String),
@@ -432,6 +438,9 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
                 node.social();
                 node.dm_list();
             }
+            if identity.state != State::Locked {
+                m.form.forgetting = false;
+            }
             m.identity = Some(identity);
             m.settings.busy = None;
             if !now_unlocked {
@@ -450,7 +459,7 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
         mesh::Event::Password { ok, message } if unlocked => m.settings.verdict = Some((ok, message)),
         mesh::Event::Password { ok, message } => m.form.verdict = Some((ok, message)),
         mesh::Event::Error(error)
-            if matches!(error.func.as_str(), "idCreate" | "idUnlock" | "idImport" | "linkJoin" | "linkFinish") || (error.func == "link" && !unlocked) =>
+            if matches!(error.func.as_str(), "idCreate" | "idUnlock" | "idForget" | "idImport" | "linkJoin" | "linkFinish") || (error.func == "link" && !unlocked) =>
         {
             let f = &mut m.form;
             f.busy = false;
@@ -657,6 +666,14 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::BackupPicked(path) => f.backup = path.or(f.backup.take()),
         Msg::BackupPassword(value) => f.backup_password = value,
+        Msg::StartOver(on) => *f = Form { forgetting: on && !onboarding, ..Form::default() },
+        Msg::Forget => {
+            if f.forgetting && !f.busy && !onboarding {
+                f.busy = true;
+                f.error = None;
+                node.forget_identity();
+            }
+        }
         Msg::Submit => {
             if f.busy {
                 return Task::none();
@@ -1047,6 +1064,7 @@ pub(crate) fn first_field(state: &App) -> Option<(&'static str, &'static str)> {
     let f = &state.mesh.form;
     match state.mesh.identity.as_ref()?.state {
         State::Unlocked => None,
+        State::Locked if f.forgetting => None,
         State::Locked => Some(("unlock", if f.username.trim().is_empty() { "USERNAME" } else { "PASSWORD" })),
         State::None if f.restoring => Some(("restore", "ITS USERNAME")),
         State::None if f.joining && f.received.is_some() => Some(("link-password", "PASSWORD FOR THIS DEVICE")),
@@ -1064,6 +1082,7 @@ pub(crate) fn on_escape(state: &App) -> Option<Message> {
     }
     let f = &state.mesh.form;
     let back = match state.mesh.identity.as_ref()?.state {
+        State::Locked if f.forgetting => Msg::StartOver(false),
         State::None if f.restoring => Msg::Restore(false),
         State::None if f.joining => Msg::Join(false),
         State::None if f.warned => Msg::Warned(false),
@@ -1122,6 +1141,23 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
     let mut body = match m.identity.as_ref().map(|i| i.state) {
         None => column![title("starting…"), text("Starting Aflos's engine…").size(13).color(p.text())],
         Some(State::Unlocked) => column![],
+        Some(State::Locked) if f.forgetting => column![
+            title("start over on this device"),
+            ui::sans("This deletes the identity from this device.", 15.0, Weight::Semibold, p.warning()),
+            text(
+                "Its Aflos chats, friends and files kept here go with it. Your WhatsApp and Discord sign-ins stay. If no other device and no backup has this identity, it's gone for good. If another device has it, link this one again from there afterwards, and remove this device's old entry under Linked devices."
+            )
+            .size(13)
+            .color(p.text()),
+            row![
+                back(Msg::StartOver(false)),
+                button(ui::sans(if f.busy { "One moment…" } else { "Delete it from this device" }, 14.0, Weight::Semibold, p.danger()))
+                    .on_press_maybe((!f.busy).then_some(Message::MeshForm(Msg::Forget)))
+                    .padding([10, 16])
+                    .style(flat_button_style(p)),
+            ]
+            .spacing(8),
+        ],
         Some(State::Locked) => column![
             title("unlock your identity"),
             // A linked device was also given a device name: that isn't the username.
@@ -1131,6 +1167,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
             field("USERNAME", &f.username, Msg::Username, false),
             field("PASSWORD", &f.password, Msg::Password, true),
             submit("Unlock", !f.username.trim().is_empty() && !f.password.is_empty()),
+            link_button("Locked out? Start over on this device", Msg::StartOver(true), p),
         ],
         Some(State::None) if f.restoring => {
             let file = f.backup.as_ref().and_then(|b| b.file_name()).map(|n| n.to_string_lossy().into_owned());

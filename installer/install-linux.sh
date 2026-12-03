@@ -8,7 +8,8 @@
 #
 #   installer/install-linux.sh              build and install
 #   ./install-linux.sh                      in an unpacked release: install it
-#   installer/install-linux.sh --uninstall  remove them (keeps accounts and chats)
+#   installer/install-linux.sh --uninstall  remove them, and everything Aflos keeps:
+#                                           your identity, accounts, chats, settings
 #
 # aflos-dc is only installed once `discord_native_wrapper` is set in
 # ~/.config/aflos/config.toml (or Mesh's old ~/.config/mesh/config.toml), so
@@ -34,6 +35,12 @@ if [[ "${1:-}" == --uninstall ]]; then
   rm -fv "$bin/aflos" "$bin/aflos-wa" "$bin/aflos-dc" "$bin/mesh-node" "$bin/mesh-fx" "$apps/aflos.desktop" "$icons/scalable/apps/aflos.svg"
   for s in $sizes; do rm -fv "$icons/${s}x${s}/apps/aflos.png"; done
   if ours_mesh_link; then rm -fv "$bin/mesh"; fi
+  # Everything Aflos keeps (and Mesh's folders from before the rename), and
+  # the "keep unlocked" keys in the keyring. Not an AFLOS_DATA folder of your own.
+  rm -rf "$share/aflos" "$share/aflos.migrating" "$share/mesh" "$configs/aflos" "$configs/aflos.migrating" "$configs/mesh"
+  rm -rf "${TMPDIR:-/tmp}"/aflos-update-*
+  if command -v secret-tool > /dev/null; then secret-tool clear service mesh-node || true; fi
+  echo "Aflos and everything it kept here are removed."
   exit 0
 fi
 

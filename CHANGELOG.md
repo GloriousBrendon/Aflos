@@ -10,6 +10,12 @@
 - Unlocking says which username it wants: your identity's, the same on
   all your devices, not the name you gave a linked device. Linking says
   so too when you pick that device's password.
+- Locked out of a device? The unlock screen has **Start over on this
+  device**: it deletes the identity from that device with no password, so
+  you can link it again or make a new one.
+- Uninstalling removes everything Aflos keeps on the device: your
+  identity, accounts, chats and settings, not only the program. Updates
+  keep them. On Linux that's `install-linux.sh --uninstall`.
 - Releases no longer carry copies under Mesh's old name. Mesh 0.3.1
   can't update itself any more: install Aflos over it by hand.
 

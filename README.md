@@ -220,7 +220,7 @@ and config folders to `aflos` and leaves the old ones as they were.
 installs them for your user: `aflos`, `aflos-wa`, `aflos-dc` and `mesh-node` in
 `~/.local/bin`, Aflos's icons (hicolor) and an `aflos.desktop` entry. `aflos-dc`
 is left out until `discord_native_wrapper` is set. `--uninstall` removes them
-and keeps your accounts and chats. Over a Mesh install it removes Mesh's old
+and everything Aflos keeps: your identity, accounts, chats and settings. Over a Mesh install it removes Mesh's old
 files and leaves `~/.local/bin/mesh` as a link to `aflos`.
 
 ## Windows
@@ -231,8 +231,9 @@ files and leaves `~/.local/bin/mesh` as a link to `aflos`.
 `winget install JRSoftware.InnoSetup --scope user`). The setup installs per user
 without an admin prompt, adds Aflos to the Start menu and Settings → Apps, and
 can add a desktop shortcut and start Aflos at sign-in. Over a Mesh install it
-updates in place. Uninstalling keeps your accounts and chats in
-`%APPDATA%\aflos`.
+updates in place. Uninstalling removes everything Aflos keeps on the PC:
+your identity, accounts, chats and settings (`%APPDATA%\aflos`). An update
+keeps them.
 
 **Check for updates** (Settings footer) fetches the newest release from GitHub,
 checks it against the release's `SHA256SUMS` and installs it.
