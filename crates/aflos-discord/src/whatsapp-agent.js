@@ -188,6 +188,8 @@
 
   // The chat Aflos shows, whose messages stream through `waMessages`.
   let open = null;
+  // Aflos's window isn't in front: messages still stream, but stay unread.
+  let away = false;
   let pendingMessages = null;
   const emitMessages = () => {
     if (!open || pendingMessages) return;
@@ -233,7 +235,7 @@
       emitMessages();
       // The chat is on screen in Aflos, so a new message from someone else is
       // seen the moment it lands (WhatsApp Web does the same when focused).
-      if (m.isNewMsg && !m.id.fromMe) markSeen(wa.Chat.get(m.id.remote));
+      if (m.isNewMsg && !m.id.fromMe && !away) markSeen(wa.Chat.get(m.id.remote));
     }
     emit();
     // A desktop notification for new messages from others in unmuted chats.
@@ -495,9 +497,13 @@
       // Opening a chat marks it read (clears unread here and on the phone,
       // and sends read receipts), as WhatsApp Web does on view.
       if (chatId) {
-        markSeen(wa.Chat.get(chatId));
+        if (!away) markSeen(wa.Chat.get(chatId));
         loadHistory(wa.Chat.get(chatId));
       }
+    },
+    away: (on) => {
+      away = on === "true";
+      if (!away && open) markSeen(wa.Chat.get(open));
     },
     // Sends text; `quotedId` (a message id) makes it a reply to that message.
     send: (chatId, text, quotedId) => {

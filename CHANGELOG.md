@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.6
+
+- With Aflos in the background, the open WhatsApp chat keeps showing new
+  messages. They stay unread (no blue ticks) and you show offline until
+  you're back, as before.
+- The background animation keeps running while Aflos isn't in front. It
+  still pauses while the window is minimised or being dragged.
+- Unlocking says which username it wants: your identity's, the same on
+  all your devices, not the name you gave a linked device. Linking says
+  so too when you pick that device's password.
+
 ## 0.6.5
 
 - Discord chats take files: pick, paste or drop a file and it sends,

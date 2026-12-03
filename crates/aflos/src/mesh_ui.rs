@@ -1124,6 +1124,10 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         Some(State::Unlocked) => column![],
         Some(State::Locked) => column![
             title("unlock your identity"),
+            // A linked device was also given a device name: that isn't the username.
+            text("Your identity's username (the same on all your devices, not this device's name) and this device's own password.")
+                .size(13)
+                .color(p.text()),
             field("USERNAME", &f.username, Msg::Username, false),
             field("PASSWORD", &f.password, Msg::Password, true),
             submit("Unlock", !f.username.trim().is_empty() && !f.password.is_empty()),
@@ -1152,7 +1156,10 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         }
         Some(State::None) if f.joining && f.received.is_some() => column![
             title("link · a password for this device"),
-            text(format!("Linked to \"{}\". Each device has its own password: pick one for this one. It can't be recovered either.", f.username))
+            text(format!(
+                "Linked to \"{0}\". Each device has its own password: pick one for this one. It can't be recovered either. To unlock Aflos here you'll type the username \"{0}\" and this password.",
+                f.username
+            ))
                 .size(13)
                 .color(p.text()),
             field("PASSWORD FOR THIS DEVICE", &f.password, Msg::Password, true),

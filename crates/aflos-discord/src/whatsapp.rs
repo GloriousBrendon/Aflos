@@ -121,6 +121,11 @@ impl Engine {
     pub fn close_chat(&self) {
         self.call("open", &[]);
     }
+    /// Aflos's window left the front (or came back): the open chat keeps
+    /// streaming, but stays unread and we show offline until it's back.
+    pub fn away(&self, away: bool) {
+        self.call("away", &[flag(away)]);
+    }
     /// Unlinks this browser from the phone; the tab reloads to a new QR code.
     pub fn sign_out(&self) {
         self.call("signOut", &[]);

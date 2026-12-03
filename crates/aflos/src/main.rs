@@ -726,10 +726,10 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Whether the background animates: on, and the window open, in front and
+/// Whether the background animates: on, and the window open and
 /// not being dragged. It's drawn (still) either way.
 fn rain_running(state: &App) -> bool {
-    state.extras.digital_rain && state.window_focused && !state.minimized && !state.moving
+    state.extras.digital_rain && !state.minimized && !state.moving
 }
 
 /// The clipboard's image (a screenshot, say) as a PNG attachment.
@@ -2437,18 +2437,9 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::WindowFocused(focused) => {
             state.window_focused = focused;
             // Away from Aflos, WhatsApp sees us offline and new messages stay unread
-            // (blue ticks only once you look); back, the chat opens (and reads) again.
-            if let (Screen::LoggedIn(session), Some(engine)) = (&state.screen, &state.whatsapp)
-                && let Some(chat) = session
-                    .web_chat
-                    .as_ref()
-                    .filter(|c| c.network == Network::WhatsApp)
-            {
-                if focused {
-                    engine.open_chat(&chat.id);
-                } else {
-                    engine.close_chat();
-                }
+            // (blue ticks only once you look), but the open chat still shows them.
+            if let Some(engine) = &state.whatsapp {
+                engine.away(!focused);
             }
             // Push-to-talk only while Aflos is focused: leaving lets go.
             if !focused {
@@ -2986,6 +2977,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     {
                         engine.open_chat(&chat.id);
                     }
+                    engine.away(!state.window_focused);
                     state.whatsapp = Some(engine);
                 }
                 whatsapp::Event::Snapshot(snapshot) => {
@@ -4694,7 +4686,7 @@ fn subscription(state: &App) -> Subscription<Message> {
             (None, None) => Subscription::none(),
         },
         // Drive the animated background at ~15 fps, on every screen alike:
-        // only while it's on and the window is in front, shown and not
+        // only while it's on and the window is shown and not
         // being dragged (`rain_running`). Well under any display's rate.
         if rain_running(state) {
             iced::time::every(std::time::Duration::from_millis(66)).map(|_| Message::Tick)
