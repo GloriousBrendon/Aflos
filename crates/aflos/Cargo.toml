@@ -14,7 +14,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # Pasting screenshots: iced's clipboard is text-only.
 arboard = { version = "3.6", features = ["wayland-data-control"] }
 aflos-core = { version = "0.1.0", path = "../aflos-core" }
-aflos-discord = { version = "0.1.0", path = "../aflos-discord" }
+aflos-mesh = { version = "0.1.0", path = "../aflos-mesh" }
 base64 = "0.22.1"
 aflos-integration = { version = "0.1.0", path = "../aflos-integration", features = ["host"] }
 notify-rust = "4.18.2"

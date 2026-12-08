@@ -10,8 +10,9 @@
 Aflos (Afrikaans for "relay") is a chat app for Linux and Windows, written in
 Rust. It has its own peer-to-peer network, with direct messages, group chats,
 Discord-style Spaces and voice calls, end-to-end encrypted and with no central
-server. It can also sign in to your Matrix, Discord and WhatsApp accounts, so
-those chats sit in the same window.
+server. It can also sign in to your Matrix account, and other networks come as
+integrations you install (see [Integrations](#integrations)), so those chats
+sit in the same window.
 
 **Aflos is for people 18 and over** (see [TERMS.md](TERMS.md)).
 
@@ -55,18 +56,9 @@ Mesh-Node's current `main`, which is what the release builds bundle.
 - **Matrix.** Rooms, spaces, DMs, E2EE with device verification and key
   backup, 1:1 voice calls, attachments, reactions, read receipts and
   notifications. See [Matrix](#matrix) below.
-- **Discord** (`aflos-dc`, optional). A native client that signs in to your
-  own account, by QR code or email and password. It handles servers,
-  channels, DMs, sending text, media and voice channels with DAVE. It can't
-  upload files, and video and screen share are off. It acts as a user
-  account, which Discord's terms forbid, so use it at your own risk.
-- **WhatsApp** (`aflos-wa`, optional). Linked as a device with
-  [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). It handles chats,
-  files, reactions, forwarding and calls, including camera and screen share.
-
-These are native clients signed in to your own accounts, not Matrix bridges.
-The Discord and WhatsApp helpers have not been tested much on real accounts
-yet.
+- **Integrations.** Other networks plug in as integrations: programs anyone
+  can build and publish on GitHub, installed from a link or a zip. See
+  [Integrations](#integrations).
 
 **Planned:** rice-able profiles, video and screen share on Aflos calls, and a
 relay and seed that people outside the home network can reach. See
@@ -91,11 +83,10 @@ crates/
                  network screens, updates.
   aflos-core     Matrix: login, sync, rooms, timeline, E2EE, verification,
                  1:1 voice calls. No UI dependencies.
-  aflos-discord  Talks to the helpers over stdio: mesh-node (the Aflos
-                 network), aflos-dc, aflos-wa, and the browser fallback.
-aflos-dc/        Native Discord helper (its own cargo project).
-aflos-wa/        Native WhatsApp helper (its own cargo project).
-aflos-media/     Camera and screen capture, H.264, shared by the helpers.
+  aflos-mesh     Talks to mesh-node (the Aflos network) over stdio.
+  aflos-integration  The integration protocol, its host, the test harness
+                 and the signing tool.
+docs/integrations/  How to build an integration, with a template.
 installer/       Windows setup (Inno Setup) and the Linux installer.
 ```
 
@@ -134,61 +125,24 @@ read from `~/.config/aflos/theme.toml` (`%APPDATA%\aflos\theme.toml` on
 Windows), see [theme.example.toml](theme.example.toml). The choice persists in
 `~/.config/aflos/config.toml` (`%APPDATA%\aflos\config.toml` on Windows).
 
-## Discord and WhatsApp
+## Integrations
 
-### Native helpers (no browser)
+Networks other than Aflos's own and Matrix are integrations: separate
+programs that talk to Aflos over a small protocol (JSON lines on stdin and
+stdout) and get only what you allow. Install one in Settings → Integrations
+by pasting its GitHub link or choosing its zip; Aflos shows what it asks for
+before anything runs, checks its checksum, and asks again when an update
+wants more. If one breaks Aflos, the next start names it and offers to remove
+it (`aflos --safe` starts with all integrations paused).
 
-`aflos-wa` (WhatsApp) and `aflos-dc` (Discord: gateway, REST and voice with
-DAVE) are each their own cargo project; build them with `cargo build --release`
-in `aflos-wa/` and `aflos-dc/` (they need `cmake` and `clang`, plus ALSA
-headers on Linux) and put the binaries next to Aflos's own. The installers do
-this for you. Link WhatsApp from the QR code on the Accounts page; sign in to
-Discord there with email and password (or its QR code). WhatsApp calls can
-send your camera or screen: on Linux the camera is any V4L2 webcam, and
-"Choose a screen or window…" opens your desktop's own share picker
-(xdg-desktop-portal, frames over PipeWire). Discord video and screen sharing
-are left out on purpose.
+Integrations signed by Aflos are marked **Official**. Anyone can build one:
+see [docs/integrations](docs/integrations/README.md).
 
-On Linux, where Discord goes through a VPN, have `aflos-dc` run inside the
-VPN's network namespace too, or it connects from your own IP. In
-`~/.config/aflos/config.toml`, give the command Aflos should put in front of the
-helper (it must work without a password prompt: Aflos has no terminal):
-
-```toml
-discord_native_wrapper = ["sudo", "-n", "ip", "netns", "exec", "vpn", "sudo", "-n", "-u", "you"]
-# or a rootless launcher that runs its arguments inside the tunnel:
-discord_native_wrapper = ["/home/you/.local/bin/discord-voice"]
-```
-
-The wrapper must pass stdin through to the helper (a shell script that starts
-it with `&` hands it `/dev/null` instead), and Aflos stops it with SIGKILL, so
-anything it starts should go down when the helper's stdin closes.
-
-If the wrapper can't start, Discord stays offline; it never falls back to a
-direct connection.
-
-### Browser fallback
-
-Without the helpers, Aflos can drive a hidden official Discord and WhatsApp
-web client instead (`crates/aflos-discord`): it connects to the browser's
-DevTools socket (`discord_engine_socket` in `config.toml`, default
-`$XDG_RUNTIME_DIR/discord-engine.sock`), installs a small script in the page
-and reads the page's own state. Set `discord_engine_command` to start that
-browser when Aflos starts and it isn't running. On Linux the browser itself (a
-browser behind a VPN) is set up outside Aflos; see design/DISCORD-NATIVE.md.
-
-On Windows the engine is Edge with DevTools on `127.0.0.1:9222` (the default
-there; `discord_engine_socket` also takes any `host:port`). Put this in
-`%APPDATA%\aflos\config.toml`, start Aflos, log into Discord once in the window
-that opens and link WhatsApp in its second tab (WhatsApp → Linked devices);
-minimize it after that, but don't close the tabs:
-
-```toml
-discord_engine_command = 'start "" msedge --remote-debugging-port=9222 --user-data-dir=%LOCALAPPDATA%\aflos\discord-engine --app=https://discord.com/channels/@me --no-first-run --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows https://web.whatsapp.com/'
-```
-
-Any local program can use that port to drive the Discord and WhatsApp
-sessions in it, so only run it on a PC you trust.
+**WhatsApp and Discord** were built into Aflos until 0.6.x, signing in to
+personal accounts. That's against WhatsApp's and Discord's terms of service,
+so they were removed in 0.7.0; the code stays in this repository's history.
+Aflos won't make or list integrations that break a service's terms. Matrix
+bridges (such as mautrix-discord) keep working through Matrix.
 
 ### Discord voice button
 
@@ -216,16 +170,15 @@ and config folders to `aflos` and leaves the old ones as they were.
 
 ## Linux
 
-`installer/install-linux.sh` builds Aflos, both helpers and `mesh-node`, and
-installs them for your user: `aflos`, `aflos-wa`, `aflos-dc` and `mesh-node` in
-`~/.local/bin`, Aflos's icons (hicolor) and an `aflos.desktop` entry. `aflos-dc`
-is left out until `discord_native_wrapper` is set. `--uninstall` removes them
+`installer/install-linux.sh` builds Aflos and `mesh-node`, and installs them
+for your user: `aflos` and `mesh-node` in `~/.local/bin`, Aflos's icons
+(hicolor) and an `aflos.desktop` entry. `--uninstall` removes them
 and everything Aflos keeps: your identity, accounts, chats and settings. Over a Mesh install it removes Mesh's old
 files and leaves `~/.local/bin/mesh` as a link to `aflos`.
 
 ## Windows
 
-`installer\build.ps1` builds Aflos, both helpers, `mesh-node` and
+`installer\build.ps1` builds Aflos, `mesh-node` and
 `dist\Aflos-Setup-<version>.exe` (needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 `winget install JRSoftware.InnoSetup --scope user`). The setup installs per user
@@ -281,8 +234,7 @@ published by the Free Software Foundation, either version 3 of the License,
 or (at your option) any later version (AGPL-3.0-or-later). See
 [LICENSE](LICENSE). Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The vendored `songbird` and `serenity-voice-model` in `aflos-dc/vendor/` keep
-their ISC license, and the Michroma font keeps the SIL Open Font License.
+The Michroma font keeps the SIL Open Font License.
 
 ## Trademark
 

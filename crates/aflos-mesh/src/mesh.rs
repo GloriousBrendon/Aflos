@@ -1,5 +1,5 @@
 //! Aflos's own network, through the `mesh-node` helper (Mesh-Node). It speaks
-//! the same JSON lines as `aflos-wa`: `{fn, args}` in on stdin, `{binding,
+//! JSON lines: `{fn, args}` in on stdin, `{binding,
 //! payload}` out on stdout. Commands carry passwords, so they're never logged.
 
 use serde::Deserialize;
@@ -1001,7 +1001,7 @@ impl Node {
 }
 
 /// Runs `mesh-node --data <data>` for as long as `events` is open, restarting
-/// it when it exits (the same backoff as `whatsapp::run_native`).
+/// it when it exits.
 /// `args` gives its flags at each start, so a restart after a setting
 /// changed (Hide my IP) starts it as the setting now is.
 pub async fn run(

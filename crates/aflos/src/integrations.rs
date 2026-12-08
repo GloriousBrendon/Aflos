@@ -8,7 +8,7 @@ use aflos_integration::host::{self, Report, Spec};
 use aflos_integration::{Chats, Cmd, Event, Hello, HelloBack, PROTOCOL, SignIn, State};
 use iced::widget::{column, container, text, tooltip};
 use iced::{Element, Subscription, Task};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 /// One integration to run. For now they're listed in config.toml
@@ -59,6 +59,26 @@ pub(crate) struct Live {
     pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
     /// What it may use (spec T3): what its consent card listed.
     pub granted: Vec<aflos_integration::Permission>,
+    /// The `away` commands sent it, whose answers aren't shown.
+    pub away_sent: HashSet<u64>,
+}
+
+/// Tells it Aflos left the front (`on`) or came back. Only a hint, so its
+/// answer isn't shown: one that doesn't know `away` answers that it can't.
+pub(crate) fn send_away(live: &mut Live, on: bool) {
+    let Some(handle) = &live.handle else { return };
+    // ponytail: ids whose answer never came pile up; cleared now and then.
+    if live.away_sent.len() > 64 {
+        live.away_sent.clear();
+    }
+    live.away_sent.insert(handle.send(Cmd::Away { on }));
+}
+
+impl Live {
+    /// Whether `event` answers an `away` hint (taken off the list if so).
+    pub fn away_answer(&mut self, event: &Event) -> bool {
+        matches!(event, Event::Reply { id, .. } if self.away_sent.remove(id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +117,8 @@ pub(crate) struct Integrations {
     pub safe: bool,
     /// The sign-in screen's Integrations list is open (spec T10).
     pub rescue_open: bool,
+    /// Say once that WhatsApp and Discord are no longer built in (spec M1).
+    pub moved: bool,
 }
 
 impl Integrations {
@@ -124,8 +146,10 @@ impl Integrations {
     }
 
     pub fn new(entries: Vec<Entry>) -> Self {
+        let moved = moved_notice_due(&data_dir(), entries.is_empty());
         Self {
             entries,
+            moved,
             ..Self::default()
         }
     }
@@ -172,63 +196,16 @@ pub(crate) enum Update {
     Report(Report),
 }
 
-/// The integrations shipped beside Aflos (until 0.7.0: PLAN Task 16), added
-/// to the configured ones unless the config already has them. Each keeps its
-/// 0.6 folder, so it stays signed in. Discord runs under `discord_wrapper`
-/// when it's set (a VPN's namespace, say), as it did: it fails closed.
-pub(crate) fn with_bundled(mut entries: Vec<Entry>, discord_wrapper: &[String]) -> Vec<Entry> {
-    let exe = |name: &str| {
-        let file = if cfg!(windows) {
-            format!("{name}.exe")
-        } else {
-            name.to_owned()
-        };
-        std::env::current_exe()
-            .ok()
-            .map(|e| e.with_file_name(file))
-            .filter(|p| p.is_file())
-    };
-    if let Some(program) = exe("aflos-wa")
-        && !entries.iter().any(|e| e.id == WHATSAPP)
-    {
-        let data = data_dir().join("whatsapp").to_string_lossy().into_owned();
-        entries.push(Entry {
-            id: WHATSAPP.into(),
-            program,
-            args: vec!["--data".into(), data],
-            off: false,
-        });
-    }
-    if let Some(helper) = exe("aflos-dc")
-        && !entries.iter().any(|e| e.id == DISCORD)
-    {
-        let data = data_dir().join("discord").to_string_lossy().into_owned();
-        entries.push(bundled_discord(helper, data, discord_wrapper));
-    }
-    entries
-}
+/// Marks the "no longer built in" notice as read, in `<data>/integrations`.
+const MOVED_SEEN: &str = "moved-seen";
 
-/// The bundled Discord entry: `aflos-dc --data <dir>`, under the wrapper if
-/// there is one (the wrapper's program, its arguments, then the helper's).
-pub(crate) fn bundled_discord(helper: PathBuf, data: String, wrapper: &[String]) -> Entry {
-    let helper_args = [helper.to_string_lossy().into_owned(), "--data".into(), data];
-    let (program, args) = match wrapper.split_first() {
-        Some((program, rest)) => (
-            PathBuf::from(program),
-            rest.iter().cloned().chain(helper_args).collect(),
-        ),
-        None => (helper, helper_args[1..].to_vec()),
-    };
-    Entry {
-        id: DISCORD.into(),
-        program,
-        args,
-        off: false,
-    }
+/// Whether to say WhatsApp and Discord left Aflos (0.7.0, spec M1): Aflos
+/// 0.6 left their folders in `data`, nothing's installed in their place, and
+/// it hasn't been said yet. Their old folders are left as they are.
+pub(crate) fn moved_notice_due(data: &std::path::Path, none_installed: bool) -> bool {
+    let had = data.join("whatsapp").is_dir() || data.join("discord").is_dir();
+    had && none_installed && !data.join("integrations").join(MOVED_SEEN).exists()
 }
-
-/// The bundled Discord integration's id.
-pub(crate) const DISCORD: &str = "aflos.discord";
 
 /// What an integration may use: an installed one, what its consent card
 /// listed; a bundled or configured one (no card), everything.
@@ -245,9 +222,6 @@ pub(crate) fn installed_manifest(id: &str) -> Option<aflos_integration::manifest
     let text = std::fs::read_to_string(dir(id).join(aflos_integration::manifest::FILE)).ok()?;
     toml::from_str(&text).ok()
 }
-
-/// The bundled WhatsApp integration's id.
-pub(crate) const WHATSAPP: &str = "aflos.whatsapp";
 
 /// Its folders: `<data>/integrations/<id>/data` and `…/files`.
 pub(crate) fn dir(id: &str) -> PathBuf {
@@ -326,9 +300,9 @@ pub(crate) fn update(state: &mut App, id: String, update: Update) -> Task<Messag
     // Started while Aflos is in the background: it holds read marks too.
     if ready
         && !state.window_focused
-        && let Some(handle) = state.integrations.live.get(&id).and_then(|l| l.handle.as_ref())
+        && let Some(live) = state.integrations.live.get_mut(&id)
     {
-        handle.send(Cmd::Away { on: true });
+        send_away(live, true);
     }
     sync_session(state);
     if new_chats && let Some(network) = network {
@@ -502,6 +476,8 @@ pub(crate) enum Act {
     StartedFine,
     /// Close the safe-start notice.
     SafeSeen,
+    /// Close the "WhatsApp and Discord moved" notice, for good.
+    MovedSeen,
     /// Look for newer releases of the ones installed from GitHub.
     CheckUpdates,
     UpdatesChecked(
@@ -577,6 +553,12 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
         }
         Act::StartedFine => rescue::started_fine(&data_dir().join("integrations")),
         Act::SafeSeen => all.safe = false,
+        Act::MovedSeen => {
+            all.moved = false;
+            let root = data_dir().join("integrations");
+            let _ = std::fs::create_dir_all(&root);
+            let _ = std::fs::write(root.join(MOVED_SEEN), "");
+        }
         Act::CheckUpdates => {
             let sources: Vec<(String, String)> = all
                 .entries

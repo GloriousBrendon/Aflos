@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds Aflos and its helpers in release and installs them for this user
-# (no root): aflos, aflos-wa, aflos-dc and mesh-node in ~/.local/bin, Aflos's
-# icons and a .desktop entry. The Linux counterpart of build.ps1 + aflos.iss.
+# Builds Aflos in release and installs it for this user (no root): aflos and
+# mesh-node in ~/.local/bin, Aflos's icons and a .desktop entry. The Linux
+# counterpart of build.ps1 + aflos.iss.
 #
 # mesh-node comes from a Mesh-Node checkout next to this one, or from
 # $MESH_NODE; without one, Aflos installs without its own network.
@@ -11,9 +11,8 @@
 #   installer/install-linux.sh --uninstall  remove them, and everything Aflos keeps:
 #                                           your identity, accounts, chats, settings
 #
-# aflos-dc is only installed once `discord_native_wrapper` is set in
-# ~/.config/aflos/config.toml (or Mesh's old ~/.config/mesh/config.toml), so
-# Discord never connects from your own IP by accident; see README.md.
+# WhatsApp and Discord (aflos-wa, aflos-dc) were bundled until 0.7.0; an
+# earlier install's copies are removed. Other networks are integrations now.
 #
 # Upgrading from Mesh (before the rename): its mesh, mesh-wa, mesh-dc, menu
 # entry and icon are removed, and ~/.local/bin/mesh is left as a link to
@@ -32,7 +31,7 @@ sizes="16 32 48 64 128 256 512"
 ours_mesh_link() { [[ -L "$bin/mesh" && "$(readlink "$bin/mesh")" == aflos ]]; }
 
 if [[ "${1:-}" == --uninstall ]]; then
-  rm -fv "$bin/aflos" "$bin/aflos-wa" "$bin/aflos-dc" "$bin/mesh-node" "$bin/mesh-fx" "$apps/aflos.desktop" "$icons/scalable/apps/aflos.svg"
+  rm -fv "$bin/aflos" "$bin/mesh-node" "$bin/mesh-fx" "$apps/aflos.desktop" "$icons/scalable/apps/aflos.svg"
   for s in $sizes; do rm -fv "$icons/${s}x${s}/apps/aflos.png"; done
   if ours_mesh_link; then rm -fv "$bin/mesh"; fi
   # Everything Aflos keeps (and Mesh's folders from before the rename), and
@@ -47,18 +46,15 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -x "$here/aflos" ]]; then
   # An unpacked release download: the binaries sit beside this script.
-  app="$here/aflos" wa="$here/aflos-wa" dc="$here/aflos-dc" engine="$here/mesh-node" fx="$here/mesh-fx" hicolor="$here/hicolor"
+  app="$here/aflos" engine="$here/mesh-node" fx="$here/mesh-fx" hicolor="$here/hicolor"
 else
   (cd "$root" && cargo build --release -p aflos)
-  (cd "$root/aflos-wa" && cargo build --release)
-  (cd "$root/aflos-dc" && cargo build --release)
   node="${MESH_NODE:-$root/../Mesh-Node}"
   engine="$node/target/release/mesh-node" fx="$node/target/release/mesh-fx"
   if [[ -f "$node/Cargo.toml" ]]; then
     (cd "$node" && cargo build --release -p mesh-node -p mesh-fx)
   fi
-  app="$root/target/release/aflos" wa="$root/aflos-wa/target/release/aflos-wa"
-  dc="$root/aflos-dc/target/release/aflos-dc" hicolor="$root/crates/aflos/assets/hicolor"
+  app="$root/target/release/aflos" hicolor="$root/crates/aflos/assets/hicolor"
 fi
 
 mkdir -p "$bin" "$apps"
@@ -70,12 +66,7 @@ if [[ -e "$apps/mesh.desktop" ]] || ours_mesh_link; then
   rm -f "$bin/mesh-wa" "$bin/mesh-dc" "$apps/mesh.desktop" "$icons/256x256/apps/mesh.png"
   ln -sfn aflos "$bin/mesh"
 fi
-install -m755 "$wa" "$bin/aflos-wa"
-if grep -qs '^discord_native_wrapper' "$configs/aflos/config.toml" "$configs/mesh/config.toml"; then
-  install -m755 "$dc" "$bin/aflos-dc"
-else
-  echo "aflos-dc not installed: set discord_native_wrapper in $configs/aflos/config.toml first" >&2
-fi
+rm -f "$bin/aflos-wa" "$bin/aflos-dc"
 if [[ -x "$engine" ]]; then
   install -m755 "$engine" "$bin/mesh-node"
   # Voice plugins' host, found beside mesh-node (SPEC-voice-quality).

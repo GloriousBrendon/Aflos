@@ -33,7 +33,7 @@ use aflos_core::{
     MediaRef, MessageKind, Network, OwnedEventId, PendingContact, RoomSummary, SasEmoji, SpaceGroup, TimelineMessage,
     group_by_space,
 };
-use aflos_discord::mesh;
+use aflos_mesh::mesh;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1436,10 +1436,7 @@ fn boot() -> (App, Task<Message>) {
         accounts: accounts::Panel::default(),
         video: HashMap::new(),
         video_big: false,
-        integrations: integrations::Integrations::new(integrations::with_bundled(
-            config.integrations.clone(),
-            config.discord_native_wrapper.as_deref().unwrap_or_default(),
-        )),
+        integrations: integrations::Integrations::new(config.integrations.clone()),
         update: Updating::Idle,
         typed: None,
         window_focused: true,
@@ -2093,8 +2090,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             state.window_focused = focused;
             // Away from Aflos, integrations show us offline and new messages stay
             // unread (read marks only once you look), but the open chat still shows them.
-            for (_, live, _) in state.integrations.ready() {
-                live.handle.as_ref().map(|h| h.send(aflos_integration::Cmd::Away { on: !focused }));
+            for live in state.integrations.live.values_mut().filter(|l| l.network.is_some()) {
+                integrations::send_away(live, !focused);
             }
             // Push-to-talk only while Aflos is focused: leaving lets go.
             if !focused {
@@ -4243,6 +4240,8 @@ fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
         layers = layers.push(integrations::page::crash_dialog(state, id));
     } else if state.integrations.safe {
         layers = layers.push(integrations::page::safe_notice(state));
+    } else if state.integrations.moved {
+        layers = layers.push(integrations::page::moved_notice(state));
     }
     if state.drop_hover {
         layers = layers.push(drop_overlay(state));

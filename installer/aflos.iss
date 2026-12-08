@@ -73,17 +73,18 @@ Type: files; Name: "{app}\mesh-dc.exe"
 Type: files; Name: "{app}\mesh.png"
 Type: files; Name: "{userprograms}\Mesh.lnk"
 Type: files; Name: "{userdesktop}\Mesh.lnk"
+; WhatsApp and Discord, bundled until 0.7.0: they're integrations now.
+Type: files; Name: "{app}\aflos-wa.exe"
+Type: files; Name: "{app}\aflos-dc.exe"
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "Aflos.exe"; Flags: ignoreversion
-Source: "{#Root}\aflos-wa{#Bin}aflos-wa.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Root}\aflos-dc{#Bin}aflos-dc.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Node}{#Bin}mesh-node.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Node}{#Bin}mesh-fx.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\crates\aflos\assets\aflos.png"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Aflos"; Filename: "{app}\Aflos.exe"; Comment: "Matrix, Discord and WhatsApp in one place"
+Name: "{userprograms}\Aflos"; Filename: "{app}\Aflos.exe"; Comment: "Your chats and calls in one place"
 Name: "{userdesktop}\Aflos"; Filename: "{app}\Aflos.exe"; Tasks: desktopicon
 
 [Registry]
@@ -101,7 +102,7 @@ Filename: "{app}\Aflos.exe"; Description: "Start Aflos"; Flags: nowait postinsta
 Filename: "{app}\Aflos.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Aflos.exe /IM aflos-wa.exe /IM aflos-dc.exe /IM mesh-node.exe /IM mesh-fx.exe"; Flags: runhidden; RunOnceId: "StopAflos"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Aflos.exe /IM mesh-node.exe /IM mesh-fx.exe"; Flags: runhidden; RunOnceId: "StopAflos"
 ; "Keep unlocked" keys (mesh-identity's remember.rs): generic credentials named <random>.mesh-node.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""cmdkey /list | Select-String 'target=(\S+\.mesh-node)\s*$' | ForEach-Object {{ cmdkey /delete:$($_.Matches[0].Groups[1].Value) }"""; Flags: runhidden; RunOnceId: "ForgetKeys"
 
