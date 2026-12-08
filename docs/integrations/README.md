@@ -110,6 +110,7 @@ each.
 | Notifications | (the `notifications` permission) | | `notify` |
 | Calls | `calls`: `{"video": …, "screen": …}` | `call_start`, `call_accept`, `call_end`, `mute`, `camera`, `screen`, … | `call`, `video` frames (JPEG, base64) |
 | Voice rooms | `calls`: `{"voice_rooms": true, "streams": …}` | `join`, `leave`, `deafen`, `watch` | `voice` |
+| Threads | `threads` | `threads` (`chat`) from the chat's Threads button; `create_thread` (`chat`, `name`, `text`) | `threads` (`chat`, `threads`: `id`, `name`, `detail`, `archived`; `forum` if they're posts that need a first message). A thread is a chat: `open`, `send` and the rest work on its `id`. After `create_thread`: `threads`, then `show` for the new one |
 | Mentions | `suggest` | `suggest` (`chat`, `query`: the `@name` or `#channel` being typed) | `suggestions` (`chat`, `query`, `items`: `insert`, `label`, `detail`), best first. The integration turns an `insert` back into its own form when it's sent |
 | Emoji and stickers | `emojis` | `emojis` (`chat`) when the picker opens; `send_sticker` (`chat`, `sticker`: its `id`) | `emojis`: `emoji` and `stickers`, each `id` (an emoji's token to type, a sticker's id), `name`, `key` (its picture), `section`, `usable` (false: shown dimmed). The integration sends the emoji's tokens in their own form |
 | Older messages | `older` | `older` (`chat`, `before`: the oldest message shown), as the person scrolls up | `older`: the page before it, oldest first, and `more` if there's more |

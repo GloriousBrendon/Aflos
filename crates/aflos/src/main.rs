@@ -316,6 +316,8 @@ struct Session {
     /// what's typed in its search.
     picks: Option<Picks>,
     pick_query: String,
+    /// The threads pane beside an integration chat, while open.
+    threads: Option<integrations::panes::Threads>,
     /// The `@` or `#` being typed in an integration chat, and what it could be.
     suggest_query: String,
     suggestions: Vec<aflos_integration::Suggestion>,
@@ -557,6 +559,7 @@ impl Session {
             emoji_open: false,
             picks: None,
             pick_query: String::new(),
+            threads: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
             pending_attachment: None,
@@ -1238,6 +1241,13 @@ enum Message {
     SendSticker(String),
     /// Finish the `@` or `#` being typed with this.
     Suggested(String),
+    /// The threads pane: open for the chat shown, close, a new one's name
+    /// and first message, create it.
+    ThreadsOpen,
+    ThreadsClose,
+    ThreadName(String),
+    ThreadText(String),
+    ThreadCreate,
     /// Open the native file picker for an attachment.
     PickAttachment,
     /// The picker finished (None if cancelled or unreadable).
@@ -2238,6 +2248,49 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         }
                     }
                 }
+            }
+            Task::none()
+        }
+        Message::ThreadsOpen => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                state.integrations.send(chat.network, aflos_integration::Cmd::Threads { chat: chat.id.clone() });
+                session.threads = Some(integrations::panes::Threads { network: chat.network, chat: chat.id, parent: chat.name, ..Default::default() });
+            }
+            Task::none()
+        }
+        Message::ThreadsClose => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.threads = None;
+            }
+            Task::none()
+        }
+        Message::ThreadName(name) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(t) = &mut session.threads
+            {
+                t.name = name;
+            }
+            Task::none()
+        }
+        Message::ThreadText(text) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(t) = &mut session.threads
+            {
+                t.text = text;
+            }
+            Task::none()
+        }
+        Message::ThreadCreate => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(t) = &mut session.threads
+                && !t.name.trim().is_empty()
+                && !(t.forum && t.text.trim().is_empty())
+            {
+                let create = aflos_integration::Cmd::CreateThread { chat: t.chat.clone(), name: t.name.trim().to_string(), text: t.text.trim().to_string() };
+                state.integrations.send(t.network, create);
+                (t.name, t.text) = Default::default();
             }
             Task::none()
         }
@@ -4475,7 +4528,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             ]
             .spacing(l.gaps_out)
             .height(Length::Fill);
-            if session.show_members && session.selected_room.is_some() && wide {
+            if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), 260.0, p, l, x));
+            } else if session.show_members && session.selected_room.is_some() && wide {
                 let members = member_pane(session, p, x.show_network_tags);
                 panes = panes.push(tile(session, Pane::Members, members, 236.0, p, l, x));
             } else if let Some(members) = session
