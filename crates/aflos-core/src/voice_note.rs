@@ -140,6 +140,44 @@ fn page(out: &mut Vec<u8>, serial: u32, seq: u32, flags: u8, granule: u64, packe
     out[start + 22..start + 26].copy_from_slice(&crc.to_le_bytes());
 }
 
+/// An Ogg Opus file as 48 kHz mono samples (a stereo one mixed down), its
+/// start's pre-skip dropped. Pages aren't CRC-checked: the file came sealed.
+pub fn decode(ogg: &[u8]) -> Result<Vec<i16>, String> {
+    // The packets, joined across pages (a lacing value under 255 ends one).
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    let mut open = false;
+    let mut at = 0;
+    while at + 27 <= ogg.len() {
+        if &ogg[at..at + 4] != b"OggS" {
+            return Err("not an Ogg file".into());
+        }
+        let segs = ogg[at + 26] as usize;
+        let lacing = ogg.get(at + 27..at + 27 + segs).ok_or("cut short")?;
+        let mut body = at + 27 + segs;
+        for &len in lacing {
+            let part = ogg.get(body..body + len as usize).ok_or("cut short")?;
+            match packets.last_mut() {
+                Some(last) if open => last.extend_from_slice(part),
+                _ => packets.push(part.to_vec()),
+            }
+            open = len == 255;
+            body += len as usize;
+        }
+        at = body;
+    }
+    let head = packets.first().filter(|h| h.starts_with(b"OpusHead") && h.len() >= 12).ok_or("not an Opus file")?;
+    let skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
+    let mut decoder = opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut buf = vec![0i16; 5760]; // 120 ms, Opus's longest packet
+    for packet in packets.iter().skip(2) {
+        let n = decoder.decode(packet, &mut buf, false).map_err(|e| e.to_string())?;
+        out.extend_from_slice(&buf[..n]);
+    }
+    out.drain(..skip.min(out.len()));
+    Ok(out)
+}
+
 /// Ogg's CRC-32 (polynomial 0x04c11db7, not reflected, no final xor).
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0u32;
@@ -175,6 +213,9 @@ mod tests {
             assert_eq!(crc32(&page), crc);
             at += len;
         }
+        // And back: as long as it was, near enough (whole frames).
+        let back = decode(&note.ogg).unwrap();
+        assert!(back.len().abs_diff(samples.len()) <= FRAME_SAMPLES, "{}", back.len());
         // CRC-32/POSIX's check value (0x765e7680) without its final xor.
         assert_eq!(crc32(b"123456789"), 0x89a1_897f);
     }
