@@ -89,6 +89,8 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
             timestamp_ms: m.time,
             web_id: Some(m.id.clone()),
             sender_id: Some(m.from.clone()),
+            name_color: None,
+            inline: Vec::new(),
             reply_to: None,
             forwarded: false,
         };

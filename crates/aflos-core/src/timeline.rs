@@ -42,6 +42,10 @@ pub struct TimelineMessage {
     /// The sender's own id on their network (an integration's, an Aflos
     /// ID): a name opens their card and menu.
     pub sender_id: Option<String>,
+    /// The name's colour here (an integration's role colour), as RGB.
+    pub name_color: Option<[u8; 3]>,
+    /// Custom emoji in the body: each token (like `:wave:`) and its picture.
+    pub inline: Vec<(String, MediaRef)>,
 }
 
 /// A quoted message, shown above a reply.
@@ -237,6 +241,8 @@ pub(crate) async fn build(room: &Room, chunk: Vec<TimelineEvent>, me: Option<&Us
             timestamp_ms: event.origin_server_ts().0.into(),
             web_id: None,
             sender_id: None,
+            name_color: None,
+            inline: Vec::new(),
             reply_to: None,
             forwarded: false,
         });

@@ -56,6 +56,12 @@ pub(crate) fn fetch(clients: &Clients, url: &str) {
     }
 }
 
+/// `#rrggbb` as RGB.
+fn rgb(hex: &str) -> Option<[u8; 3]> {
+    let c = u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()?;
+    Some([(c >> 16) as u8, (c >> 8) as u8, c as u8])
+}
+
 /// Its messages as timeline rows: media first (one row each), then the
 /// text; the quote above the first row, the reactions under the last.
 pub(crate) fn timeline(
@@ -97,6 +103,8 @@ pub(crate) fn timeline(
             timestamp_ms: m.at_ms,
             web_id: Some(m.id.clone()),
             sender_id: Some(m.author_id.clone()),
+            name_color: m.author_color.as_deref().and_then(rgb),
+            inline: m.emoji.iter().map(|e| (e.name.clone(), MediaRef::web(url(network, FetchForm::Original, &e.key)))).collect(),
             reply_to: None,
             forwarded: m.forwarded,
         };
@@ -164,12 +172,11 @@ pub(crate) fn timeline(
         }
         // Each card, then its picture.
         for e in &m.embeds {
-            let color = e.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok());
             let card = aflos_core::CardInfo {
                 title: e.title.clone(),
                 url: e.url.clone(),
                 text: e.text.clone(),
-                color: color.map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]),
+                color: e.color.as_deref().and_then(rgb),
                 above: [e.provider.as_str(), e.author.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
                 footer: e.footer.clone(),
                 fields: e.fields.iter().map(|f| (f.name.clone(), f.value.clone())).collect(),

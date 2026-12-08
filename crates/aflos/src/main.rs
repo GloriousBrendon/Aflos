@@ -1072,6 +1072,18 @@ fn load_web_media(session: &mut Session, clients: &Clients) {
         {
             clients.fetch_media(url);
         }
+        // Custom emoji in the text.
+        for url in message.inline.iter().filter_map(|(_, m)| m.web_url()) {
+            if !session.images.contains_key(url) {
+                match cache::get(cache::Kind::Media, url) {
+                    Some(bytes) => show_image(&mut session.images, &mut session.animations, url, bytes),
+                    None => {
+                        session.images.insert(url.to_string(), None);
+                        clients.fetch_media(url);
+                    }
+                }
+            }
+        }
         if let MessageKind::Image(info) = &message.kind
             && let Some(url) = info.media.web_url()
         {
@@ -6243,8 +6255,8 @@ fn timeline_view<'a>(
                     };
                     let fill = if is_me { p.accent() } else { net };
                     let name: Element<'a, Message> = match people::sender(message) {
-                        Some(who) => people::name(ui::sans(&message.sender_name, 14.0, Weight::Semibold, p.text_bright()), who),
-                        None => ui::sans(&message.sender_name, 14.0, Weight::Semibold, p.text_bright()).into(),
+                        Some(who) => people::name(ui::sans(&message.sender_name, 14.0, Weight::Semibold, own_color(message, p.text_bright())), who),
+                        None => ui::sans(&message.sender_name, 14.0, Weight::Semibold, own_color(message, p.text_bright())).into(),
                     };
                     let mut header = row![name]
                         .spacing(8)
@@ -6274,7 +6286,7 @@ fn timeline_view<'a>(
             }
             theme::Density::Compact => row![
                 ui::mono(time_label, 11.0, p.text_muted()).width(Length::Fixed(40.0)),
-                ui::sans(&message.sender_name, 14.0, Weight::Semibold, name_color),
+                ui::sans(&message.sender_name, 14.0, Weight::Semibold, own_color(message, name_color)),
                 ui::mono(if tags { message.sender_network.tag() } else { "" }, 10.0, net),
                 content,
             ]
@@ -6293,6 +6305,11 @@ fn timeline_view<'a>(
     }
 
     list.into()
+}
+
+/// A sender's own name colour (a role's), else `fallback`.
+fn own_color(message: &TimelineMessage, fallback: iced::Color) -> iced::Color {
+    message.name_color.map_or(fallback, |[r, g, b]| iced::Color::from_rgb8(r, g, b))
 }
 
 /// A message in a bubble: ours on the right in our colour, theirs on the
@@ -6328,8 +6345,8 @@ fn bubble_row<'a>(
     });
     if first && !mine {
         let who: Element<'_, Message> = match people::sender(message) {
-            Some(who) => people::name(ui::sans(&message.sender_name, 13.0, Weight::Semibold, net), who),
-            None => ui::sans(&message.sender_name, 13.0, Weight::Semibold, net).into(),
+            Some(who) => people::name(ui::sans(&message.sender_name, 13.0, Weight::Semibold, own_color(message, net)), who),
+            None => ui::sans(&message.sender_name, 13.0, Weight::Semibold, own_color(message, net)).into(),
         };
         let mut name = row![who].spacing(8);
         if x.show_network_tags {
@@ -6488,6 +6505,8 @@ fn message_content<'a>(
             for (is_code, part) in split_fences(&message.body) {
                 col = col.push(if is_code {
                     code_block(part, p)
+                } else if !message.inline.is_empty() {
+                    emoji_prose(part, &message.inline, session, all_mono, body_color, p)
                 } else {
                     prose(part, all_mono, body_color, p)
                 });
@@ -6859,6 +6878,52 @@ fn prose<'a>(body: &'a str, all_mono: bool, color: iced::Color, p: &theme::Palet
         }
     }
     iced::widget::rich_text(spans).on_link_click(Message::OpenUrl).into()
+}
+
+/// Prose with custom emoji drawn in place of their tokens: words and
+/// pictures in a wrapping row (big when the text is only emoji).
+fn emoji_prose<'a>(
+    body: &'a str,
+    inline: &'a [(String, MediaRef)],
+    session: &'a Session,
+    all_mono: bool,
+    color: iced::Color,
+    p: &theme::Palette,
+) -> Element<'a, Message> {
+    let font = if all_mono { *ui::MONO } else { *ui::SANS };
+    let size = if all_mono { 12.0 } else { 14.0 };
+    // (is_emoji, piece): text between tokens, split into words to wrap.
+    let mut pieces: Vec<(Option<&MediaRef>, &str)> = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let next = inline.iter().filter_map(|(t, m)| rest.find(t.as_str()).map(|i| (i, t.len(), m))).min_by_key(|(i, ..)| *i);
+        let Some((i, len, media)) = next else {
+            pieces.push((None, rest));
+            break;
+        };
+        pieces.push((None, &rest[..i]));
+        pieces.push((Some(media), &rest[i..i + len]));
+        rest = &rest[i + len..];
+    }
+    let only_emoji = pieces.iter().all(|(m, s)| m.is_some() || s.trim().is_empty());
+    let side = if only_emoji { 44.0 } else { 22.0 };
+    let mut out = row![].spacing(0).align_y(iced::Alignment::Center);
+    for (media, piece) in pieces {
+        match media {
+            Some(media) => {
+                out = out.push(match drawn_image(session, &media.key()) {
+                    Some(image) => Element::from(image.width(side).height(side).content_fit(iced::ContentFit::Contain)),
+                    None => text(piece).font(font).size(size).color(p.text_muted()).into(),
+                });
+            }
+            None => {
+                for word in piece.split_inclusive(' ') {
+                    out = out.push(text(word).font(font).size(size).color(color));
+                }
+            }
+        }
+    }
+    out.wrap().into()
 }
 
 fn code_block<'a>(code: &'a str, p: &theme::Palette) -> Element<'a, Message> {
