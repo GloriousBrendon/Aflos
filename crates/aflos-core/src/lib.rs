@@ -16,7 +16,7 @@ pub use call::CallEngine;
 pub use contacts::PendingContact;
 pub use session::{Session, SessionStore};
 pub use spaces::{SpaceGroup, group_by_space};
-pub use timeline::{FileInfo, ImageInfo, MediaRef, MessageKind, Quote, Reaction, TimelineMessage};
+pub use timeline::{CardInfo, FileInfo, ImageInfo, MediaRef, MessageKind, Quote, Reaction, TimelineMessage};
 
 pub use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId};
 

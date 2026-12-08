@@ -317,6 +317,7 @@ fn every_event() -> Vec<Event> {
                 }),
                 forwarded: true,
                 edited: true,
+                embeds: vec![Embed { title: s("A link"), url: Some(s("https://example.org")), text: s("What it says"), color: Some(s("#5865f2")), fields: vec![EmbedField { name: s("Score"), value: s("3") }], ..Embed::default() }],
                 reactions: vec![Reaction {
                     emoji: s("❤️"),
                     count: 2,

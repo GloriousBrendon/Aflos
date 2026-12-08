@@ -162,6 +162,32 @@ pub(crate) fn timeline(
         if !m.text.is_empty() {
             timeline.push(row(m.text.clone(), MessageKind::Text));
         }
+        // Each card, then its picture.
+        for e in &m.embeds {
+            let color = e.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok());
+            let card = aflos_core::CardInfo {
+                title: e.title.clone(),
+                url: e.url.clone(),
+                text: e.text.clone(),
+                color: color.map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]),
+                above: [e.provider.as_str(), e.author.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+                footer: e.footer.clone(),
+                fields: e.fields.iter().map(|f| (f.name.clone(), f.value.clone())).collect(),
+            };
+            if !(card.title.is_empty() && card.text.is_empty() && card.fields.is_empty() && card.above.is_empty()) {
+                timeline.push(row(e.title.clone(), MessageKind::Card(Box::new(card))));
+            }
+            if let Some(media) = &e.image {
+                let info = aflos_core::ImageInfo {
+                    media: MediaRef::web(url(network, FetchForm::Original, &media.key)),
+                    width: media.width,
+                    height: media.height,
+                    size: media.size,
+                    full: None,
+                };
+                timeline.push(row("picture".to_string(), MessageKind::Image(info)));
+            }
+        }
         if let Some(q) = &m.quote
             && let Some(row) = timeline.get_mut(first)
         {

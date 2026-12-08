@@ -6398,6 +6398,41 @@ fn bubble_row<'a>(
     )
 }
 
+/// A link preview or rich card: a box with a coloured edge, its title a link.
+fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Color, p: &'a theme::Palette) -> Element<'a, Message> {
+    let mut col = column![].spacing(4);
+    if !card.above.is_empty() {
+        col = col.push(ui::mono(&card.above, 11.0, p.text_muted()));
+    }
+    if !card.title.is_empty() {
+        let title = ui::sans(&card.title, 14.0, Weight::Semibold, if card.url.is_some() { p.accent() } else { p.text_bright() });
+        col = col.push(match &card.url {
+            Some(url) => Element::from(mouse_area(title).on_press(Message::OpenUrl(url.clone())).interaction(iced::mouse::Interaction::Pointer)),
+            None => title.into(),
+        });
+    }
+    if !card.text.is_empty() {
+        col = col.push(prose(&card.text, all_mono, color, p));
+    }
+    for (name, value) in &card.fields {
+        col = col.push(column![ui::sans(name, 12.0, Weight::Semibold, p.text_bright()), prose(value, all_mono, color, p)].spacing(2));
+    }
+    if !card.footer.is_empty() {
+        col = col.push(ui::mono(&card.footer, 10.0, p.text_muted()));
+    }
+    let edge = card.color.map_or(p.accent(), |[r, g, b]| iced::Color::from_rgb8(r, g, b));
+    let surface = p.surface_alt();
+    container(
+        row![
+            container(Space::new()).width(3).height(Length::Fill).style(move |_| container::Style { background: Some(edge.into()), ..container::Style::default() }),
+            container(col).padding([8, 10]).max_width(520),
+        ]
+        .height(Length::Shrink),
+    )
+    .style(move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(4), ..container::Style::default() })
+    .into()
+}
+
 /// A message's body: prose (with inline `code`), fenced code blocks, an
 /// image figure, and its reaction pills. `fill`: as wide as the timeline
 /// (else as wide as its text, for a bubble).
@@ -6441,6 +6476,7 @@ fn message_content<'a>(
         MessageKind::Undecryptable => {
             col = col.push(text(&message.body).size(13).color(p.warning()));
         }
+        MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p)),
         MessageKind::Emote => {
             col = col.push(
                 text(format!("* {} {}", message.sender_name, message.body))
