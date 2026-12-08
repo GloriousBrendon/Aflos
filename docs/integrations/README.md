@@ -110,6 +110,7 @@ each.
 | Notifications | (the `notifications` permission) | | `notify` |
 | Calls | `calls`: `{"video": …, "screen": …}` | `call_start`, `call_accept`, `call_end`, `mute`, `camera`, `screen`, … | `call`, `video` frames (JPEG, base64) |
 | Voice rooms | `calls`: `{"voice_rooms": true, "streams": …}` | `join`, `leave`, `deafen`, `watch` | `voice` |
+| Profile cards | `profile` | `profile` (`who`, the `section` it was opened from), `note` | `profile`: name, pictures, bio, pronouns, roles, badges, what you share, your note (`null` if there are no notes) |
 | Someone's volume | `person_volume` | `person_volume` (`who`, `percent` 0 to 200, `stream`), after hello and on every change | nothing: apply it to their voice (or stream) before mixing |
 | Settings page | `settings`: switches, choices, text | `setting` | |
 

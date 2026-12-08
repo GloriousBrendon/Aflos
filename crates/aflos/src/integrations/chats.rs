@@ -96,6 +96,7 @@ pub(crate) fn timeline(
             reactions: Vec::new(),
             timestamp_ms: m.at_ms,
             web_id: Some(m.id.clone()),
+            sender_id: Some(m.author_id.clone()),
             reply_to: None,
             forwarded: m.forwarded,
         };
@@ -261,6 +262,22 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
             }
         }
         Event::Fetched { key, form, result } => return fetched(state, network, key, *form, result),
+        // A profile card: kept, and its pictures asked for.
+        Event::Profile(profile) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.card_note = profile.note.clone().unwrap_or_default();
+                let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
+                for key in [&profile.avatar, &profile.banner].into_iter().flatten() {
+                    let url = url(network, FetchForm::Original, key);
+                    if crate::wants(&mut session.avatars, crate::cache::Kind::Avatar, &url) {
+                        clients.fetch_media(&url);
+                    }
+                }
+            }
+            if let Some(live) = state.integrations.live_mut(network) {
+                live.profile = Some(profile.clone());
+            }
+        }
         Event::Contacts { query, contacts } => {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(picker) = session

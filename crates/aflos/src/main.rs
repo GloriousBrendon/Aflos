@@ -373,6 +373,9 @@ struct Session {
     create_menu: bool,
     /// Whose person menu is open.
     person_menu: Option<people::Person>,
+    /// Whose integration profile card is open (P2), and our note being typed.
+    card: Option<(Network, String)>,
+    card_note: String,
     /// Avatar thumbnails by media key; `None` while loading.
     avatars: HashMap<String, Option<iced::widget::image::Handle>>,
 }
@@ -534,6 +537,8 @@ impl Session {
             join_server: None,
             create_menu: false,
             person_menu: None,
+            card: None,
+            card_note: String::new(),
             avatars: HashMap::new(),
         }
     }
@@ -2885,6 +2890,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             if let Screen::LoggedIn(session) = &mut state.screen {
                 if mesh_spaces::close_form(&mut state.mesh) || mesh_ui::close_dialog(&mut state.mesh) {
+                } else if session.card.is_some() {
+                    session.card = None;
                 } else if session.person_menu.is_some() {
                     session.person_menu = None;
                 } else if session.lightbox.is_some() {
@@ -4355,7 +4362,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
-        if let Some(who) = &session.person_menu {
+        if let Some((network, who)) = &session.card {
+            stack![shell, people::card(state, session, *network, who, p, l)].into()
+        } else if let Some(who) = &session.person_menu {
             stack![shell, people::view(state, who, p, l)].into()
         } else if let Some((shown, full)) = &session.lightbox {
             stack![shell, lightbox_view(session, shown, full.as_deref(), p)].into()
@@ -6227,7 +6236,11 @@ fn timeline_view<'a>(
                         other => other.tag().to_string(),
                     };
                     let fill = if is_me { p.accent() } else { net };
-                    let mut header = row![ui::sans(&message.sender_name, 14.0, Weight::Semibold, p.text_bright())]
+                    let name: Element<'a, Message> = match people::sender(message) {
+                        Some(who) => people::name(ui::sans(&message.sender_name, 14.0, Weight::Semibold, p.text_bright()), who),
+                        None => ui::sans(&message.sender_name, 14.0, Weight::Semibold, p.text_bright()).into(),
+                    };
+                    let mut header = row![name]
                         .spacing(8)
                         .align_y(iced::Alignment::Center);
                     if tags {
@@ -6308,7 +6321,11 @@ fn bubble_row<'a>(
         iced::alignment::Horizontal::Left
     });
     if first && !mine {
-        let mut name = row![ui::sans(&message.sender_name, 13.0, Weight::Semibold, net)].spacing(8);
+        let who: Element<'_, Message> = match people::sender(message) {
+            Some(who) => people::name(ui::sans(&message.sender_name, 13.0, Weight::Semibold, net), who),
+            None => ui::sans(&message.sender_name, 13.0, Weight::Semibold, net).into(),
+        };
+        let mut name = row![who].spacing(8);
         if x.show_network_tags {
             name = name.push(ui::mono(message.sender_network.tag(), 10.0, net));
         }
