@@ -412,6 +412,7 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
             };
             let me = state.mesh.my_id().unwrap_or_default();
             let space = mesh_spaces::space_of(&state.mesh, &page.id);
+            let may_pin = mesh_spaces::may_pin(&state.mesh, &page.id);
             let Rows {
                 mut timeline,
                 mut mine,
@@ -462,7 +463,37 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
                         t.sender_avatar = Some(aflos_core::MediaRef::web(key));
                     }
                 }
+                session.mesh_may_pin = may_pin;
+                session.mesh_pinned = page.events.iter().filter(|e| e.pinned).map(|e| e.id.clone()).collect();
                 (session.timeline, session.mesh_mine, session.mesh_editable, session.web_marks) = (timeline, mine, editable, marks);
+            }
+        }
+        mesh::Event::Pins(pins) => {
+            let id = match (&pins.id, &pins.space, &pins.channel) {
+                (Some(id), _, _) => id.clone(),
+                (None, Some(s), Some(c)) => mesh_spaces::chat_id(s, c),
+                _ => return Task::none(),
+            };
+            let names: Vec<(String, String)> = (pins.events.iter())
+                .map(|m| (m.from.clone(), mesh_spaces::name_in(&state.mesh, mesh_spaces::space_of(&state.mesh, &id), &m.from)))
+                .collect();
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(pane) = session.pins.as_mut().filter(|x| x.network == Network::Mesh && x.chat == id)
+            {
+                pane.list = (pins.events.iter().zip(names))
+                    .map(|(m, (from, name))| aflos_integration::Message {
+                        id: m.id.clone(),
+                        author_id: from,
+                        author: name,
+                        text: m.text.clone(),
+                        at_ms: m.time,
+                        media: (m.attachments.iter())
+                            .map(|a| aflos_integration::Media { name: a.name.clone(), ..Default::default() })
+                            .collect(),
+                        ..Default::default()
+                    })
+                    .collect();
+                pane.loaded = true;
             }
         }
         mesh::Event::DmNotify(n) => {
@@ -589,6 +620,7 @@ mod tests {
             late: false,
             time: 1_794_428_384_000,
             sent: false,
+            pinned: false,
         }
     }
 

@@ -384,6 +384,10 @@ struct Session {
     /// Each integration's message actions (its hello), for the hover bar.
     int_actions: HashMap<Network, Vec<aflos_integration::Action>>,
     mesh_editable: std::collections::HashSet<String>,
+    /// The open Aflos chat's pinned messages, by ID (SPEC-pins).
+    mesh_pinned: std::collections::HashSet<String>,
+    /// We may pin there: anyone in a chat, the owner or an admin in a Space.
+    mesh_may_pin: bool,
     web_marks: HashMap<String, String>,
     editing: Option<String>,
     /// The Ctrl+K jump palette's query, while it's open.
@@ -659,6 +663,8 @@ impl Session {
             mesh_mine: Default::default(),
             int_actions: HashMap::new(),
             mesh_editable: Default::default(),
+            mesh_pinned: Default::default(),
+            mesh_may_pin: false,
             web_marks: HashMap::new(),
             editing: None,
             jump: None,
@@ -2435,7 +2441,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Some(chat) = session.web_chat.clone()
             {
                 (session.threads, session.search) = (None, None);
-                state.integrations.send(chat.network, aflos_integration::Cmd::Pins { chat: chat.id.clone() });
+                if chat.network == Network::Mesh {
+                    if let Some(node) = &state.mesh.node {
+                        mesh_spaces::pins(node, &chat.id);
+                    }
+                } else {
+                    state.integrations.send(chat.network, aflos_integration::Cmd::Pins { chat: chat.id.clone() });
+                }
                 session.pins = Some(integrations::panes::Pins { network: chat.network, chat: chat.id, ..Default::default() });
             }
             Task::none()
@@ -2544,7 +2556,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(chat) = session.web_chat.clone()
             {
-                state.integrations.send(chat.network, aflos_integration::Cmd::Pin { chat: chat.id, message, on });
+                if chat.network == Network::Mesh {
+                    if let Some(node) = &state.mesh.node {
+                        mesh_spaces::pin(node, &chat.id, &message, on);
+                    }
+                } else {
+                    state.integrations.send(chat.network, aflos_integration::Cmd::Pin { chat: chat.id, message, on });
+                }
             }
             Task::none()
         }
@@ -7399,11 +7417,14 @@ fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a 
     }
     let ours = (session.mesh_mine.contains(id), session.mesh_editable.contains(id));
     let channel = session.web_chat.as_ref().is_some_and(|c| mesh_spaces::split(&c.id).is_some());
+    let pin = (session.web_chat.as_ref())
+        .filter(|c| c.network == Network::Mesh && session.mesh_may_pin)
+        .map(|_| session.mesh_pinned.contains(id));
     let actions = session
         .int_actions
         .get(&message.sender_network)
         .map(Vec::as_slice);
-    Some(message_actions(message, id, ours, channel, actions, p))
+    Some(message_actions(message, id, ours, channel, pin, actions, p))
 }
 
 /// A bubble's last line: the time, then its mark beside it. WhatsApp's ticks
@@ -7470,6 +7491,7 @@ fn message_actions<'a>(
     id: &str,
     (mine, editable): (bool, bool),
     channel: bool,
+    pin: Option<bool>,
     actions: Option<&[aflos_integration::Action]>,
     p: &'a theme::Palette,
 ) -> Element<'a, Message> {
@@ -7490,6 +7512,12 @@ fn message_actions<'a>(
         bar = bar
             .push(action("🙂", "React", Message::ToggleReactPicker(id.to_string())))
             .push(action("↩", "Reply", Message::ReplyTo(id.to_string(), quote_of(message))));
+        // Pin or unpin: anyone in a chat, the owner or an admin in a Space.
+        match pin {
+            Some(true) => bar = bar.push(action("📌", "Unpin", Message::Pin(id.to_string(), false))),
+            Some(false) => bar = bar.push(action("📌", "Pin", Message::Pin(id.to_string(), true))),
+            None => {}
+        }
     }
     if let Some(can) = actions {
         use aflos_integration::Action as A;
