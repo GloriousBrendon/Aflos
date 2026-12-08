@@ -260,6 +260,31 @@ pub enum Cmd {
         #[serde(default)]
         waveform: Vec<u8>,
     },
+    /// A button pressed or a menu picked under a message (`values`: the
+    /// menu's choices).
+    Press {
+        chat: String,
+        message: String,
+        component: String,
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    /// The `/` commands that work in a chat, answered with [`Event::Commands`].
+    Commands {
+        chat: String,
+    },
+    /// Runs a command with its options' values (name, value).
+    RunCommand {
+        chat: String,
+        command: String,
+        #[serde(default)]
+        options: Vec<(String, String)>,
+    },
+    /// A filled-in [`Event::Form`]: each field's id and value.
+    SubmitForm {
+        id: String,
+        values: Vec<(String, String)>,
+    },
     /// Our vote in a message's poll: every answer we pick (none takes the
     /// vote back).
     Vote {
@@ -482,6 +507,14 @@ pub enum Event {
         #[serde(default)]
         total: u64,
     },
+    /// The answer to [`Cmd::Commands`].
+    Commands {
+        chat: String,
+        #[serde(default)]
+        commands: Vec<SlashCommand>,
+    },
+    /// A form to show the person (a bot asked, after a command or a press).
+    Form(Form),
     /// The answer to [`Cmd::Pins`] and [`Cmd::Pin`]: newest pin first.
     Pins {
         chat: String,
@@ -741,6 +774,7 @@ pub enum Action {
     Pins,
     Vote,
     VoiceNotes,
+    Interactions,
 }
 
 /// What its calls can do.
@@ -985,6 +1019,9 @@ pub struct Message {
     /// A poll, voted on with [`Cmd::Vote`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<Poll>,
+    /// Buttons and menus under it, in rows: used with [`Cmd::Press`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<Vec<Component>>,
     /// Ours only: 1 sent, 2 delivered, 3 read (0 unknown).
     #[serde(default)]
     pub ticks: u8,
@@ -1013,6 +1050,103 @@ pub struct Media {
     /// A small preview: a [`Cmd::Fetch`] key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+}
+
+/// A button, link or menu under a message.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Component {
+    pub kind: ComponentKind,
+    /// What [`Cmd::Press`] names it by (none for a link).
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    /// A button's look: `primary`, `secondary`, `success` or `danger`.
+    #[serde(default)]
+    pub style: String,
+    /// A link's address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+    /// A menu's prompt and choices.
+    #[serde(default)]
+    pub placeholder: String,
+    #[serde(default)]
+    pub options: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentKind {
+    #[default]
+    Button,
+    Link,
+    Select,
+}
+
+/// One choice in a menu, a command option or a form field.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// A command typed as `/name`, run with [`Cmd::RunCommand`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SlashCommand {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Whose it is (a bot's name).
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub options: Vec<CommandOption>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CommandOption {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// `text`, `integer`, `number`, `boolean`, `user`, `channel`, `role` or
+    /// `mentionable` (the last four as an id or a name).
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+}
+
+/// A form to fill in (a bot's): answered with [`Cmd::SubmitForm`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Form {
+    pub id: String,
+    pub title: String,
+    pub fields: Vec<FormField>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FormField {
+    pub id: String,
+    pub label: String,
+    /// `short`, `paragraph` or `choice`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub placeholder: String,
+    /// What it starts with.
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
 }
 
 /// A poll in a message.
