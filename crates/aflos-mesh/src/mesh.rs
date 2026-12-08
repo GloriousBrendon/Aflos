@@ -69,6 +69,8 @@ pub enum Event {
     Pins(Pins),
     /// A search's answer (`Node::dm_search`, `Node::space_search`).
     Found(Found),
+    /// A channel's threads (`Node::space_threads`).
+    SpaceThreads(SpaceThreads),
     /// The reports this device holds for a Space it owns (P11).
     SpaceReports(SpaceReports),
     /// A new post by someone else in a channel.
@@ -346,6 +348,30 @@ pub struct Found {
     pub query: String,
     pub total: u64,
     pub events: Vec<DmMessage>,
+}
+
+/// A `meshSpaceThreads`: the threads on a channel's lines this device holds
+/// (SPEC-threads TH5).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SpaceThreads {
+    pub space: String,
+    pub channel: String,
+    pub threads: Vec<ThreadLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThreadLine {
+    /// The thread as a channel argument: `parent/root`.
+    pub channel: String,
+    /// Its root line's first words.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub lines: u64,
+    #[serde(default)]
+    pub last: u64,
 }
 
 /// A `meshPins`: a chat's or channel's pinned messages, newest first.
@@ -974,6 +1000,11 @@ impl Node {
     pub fn space_vote(&self, space: &str, channel: &str, message: &str, choices: &[u8]) {
         self.call("spaceVote", &[space, channel, message, &choice_list(choices)]);
     }
+    /// A channel's threads (SPEC-threads); answers with `SpaceThreads`. A
+    /// thread is a channel to every other command, as `parent/root`.
+    pub fn space_threads(&self, space: &str, channel: &str) {
+        self.call("spaceThreads", &[space, channel]);
+    }
     /// Searches a chat on this device (SPEC-search); answers with `Found`.
     pub fn dm_search(&self, chat: &str, query: &str) {
         self.call("dmSearch", &[chat, query]);
@@ -1327,6 +1358,7 @@ fn line_event(line: &str) -> Option<Event> {
         "meshSpaceMessages" => serde_json::from_str(payload).ok().map(Event::SpaceMessages),
         "meshPins" => serde_json::from_str(payload).ok().map(Event::Pins),
         "meshFound" => serde_json::from_str(payload).ok().map(Event::Found),
+        "meshSpaceThreads" => serde_json::from_str(payload).ok().map(Event::SpaceThreads),
         "meshSpaceReports" => serde_json::from_str(payload).ok().map(Event::SpaceReports),
         "meshCall" => serde_json::from_str(payload).ok().map(Event::Call),
         "meshVideo" => {

@@ -675,6 +675,26 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
                 (pane.list, pane.loaded) = (list, true);
             }
         }
+        mesh::Event::SpaceThreads(list) => {
+            let chat = mesh_spaces::chat_id(&list.space, &list.channel);
+            let space = state.mesh.spaces.iter().find(|s| s.id == list.space);
+            let threads: Vec<aflos_integration::ThreadInfo> = (list.threads.iter())
+                .map(|t| {
+                    let who = t.from.as_deref().map(|f| mesh_spaces::name_in(&state.mesh, space, f)).unwrap_or_default();
+                    aflos_integration::ThreadInfo {
+                        id: mesh_spaces::chat_id(&list.space, &t.channel),
+                        name: if t.name.trim().is_empty() { "Thread".to_string() } else { t.name.clone() },
+                        detail: format!("{} message{} · started by {who}", t.lines, if t.lines == 1 { "" } else { "s" }),
+                        archived: false,
+                    }
+                })
+                .collect();
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(pane) = session.threads.as_mut().filter(|t| t.network == Network::Mesh && t.chat == chat)
+            {
+                (pane.list, pane.loaded) = (threads, true);
+            }
+        }
         mesh::Event::Found(found) => {
             let Some(id) = chat_of(&found.id, &found.space, &found.channel) else { return Task::none() };
             let name = (state.mesh.chats.iter().find(|c| c.id == id).map(|c| c.name.clone()))

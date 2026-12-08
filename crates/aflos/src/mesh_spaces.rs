@@ -17,6 +17,12 @@ pub(crate) fn split(chat: &str) -> Option<(&str, &str)> {
     chat.split_once(':')
 }
 
+/// A thread's chat ID: its Space and `parent/root` (SPEC-threads TH4).
+pub(crate) fn thread_chat(chat: &str, root: &str) -> Option<String> {
+    let (space, channel) = split(chat).filter(|(_, c)| !c.contains('/'))?;
+    Some(chat_id(space, &format!("{channel}/{root}")))
+}
+
 // Each chat action, to a channel's command or a DM's.
 pub(crate) fn open(node: &mesh::Node, chat: &str) {
     match split(chat) {
