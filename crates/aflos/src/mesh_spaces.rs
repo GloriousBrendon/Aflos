@@ -89,7 +89,7 @@ pub(crate) fn react(node: &mesh::Node, chat: Option<&str>, message: &str, emoji:
 
 /// The members a line names as `@name` (any case), and `@everyone` if we're
 /// an admin (the helper refuses it from anyone else, S12).
-// ponytail: names typed out, no picker; two members with one name are both named.
+// ponytail: two members with one name are both named.
 pub(crate) fn mentions_in(space: &mesh::Space, text: &str) -> Vec<String> {
     let lower = text.to_lowercase();
     let mut out: Vec<String> = (space.members.iter())
@@ -98,6 +98,44 @@ pub(crate) fn mentions_in(space: &mesh::Space, text: &str) -> Vec<String> {
         .collect();
     if lower.contains("@everyone") && matches!(space.role.as_deref(), Some("owner" | "admin")) {
         out.push("@everyone".to_string());
+    }
+    out
+}
+
+/// `@` autocomplete in an Aflos chat (`query` starts with `@`), worked out
+/// here from the chat's members: a Space's (and `@everyone` for its
+/// admins), or a DM's people. Each inserts `@name`, which `mentions_in`
+/// reads back when it's sent.
+pub(crate) fn suggest(mesh: &mesh_ui::Mesh, chat: &str, query: &str) -> Vec<aflos_integration::Suggestion> {
+    let Some(q) = query.strip_prefix('@').map(str::to_lowercase) else {
+        return Vec::new();
+    };
+    let me = mesh.my_id().unwrap_or_default();
+    let space = space_of(mesh, chat);
+    let people: Vec<String> = match (space, mesh.chats.iter().find(|c| c.id == chat)) {
+        (Some(s), _) => s.members.iter().map(|m| m.id.clone()).collect(),
+        (None, Some(c)) => c.members.clone(),
+        // A 1:1 chat's ID is the friend's.
+        (None, None) => vec![chat.to_string()],
+    };
+    let mut out: Vec<aflos_integration::Suggestion> = (people.iter())
+        .filter(|id| **id != me)
+        .map(|id| {
+            // A Space reads mentions by the name each goes by there.
+            let there = space.and_then(|s| s.members.iter().find(|m| m.id == *id)).map(|m| m.name.clone());
+            let shown = name_in(mesh, space, id);
+            (id, there.filter(|n| !n.is_empty()).unwrap_or_else(|| shown.clone()), shown)
+        })
+        .filter(|(_, name, shown)| !name.is_empty() && (name.to_lowercase().contains(&q) || shown.to_lowercase().contains(&q)))
+        .map(|(id, name, shown)| aflos_integration::Suggestion {
+            insert: format!("@{name}"),
+            label: shown,
+            detail: id.chars().take(14).collect::<String>() + "…",
+        })
+        .collect();
+    out.sort_by_key(|s| (!s.label.to_lowercase().starts_with(&q), s.label.to_lowercase()));
+    if space.is_some_and(|s| matches!(s.role.as_deref(), Some("owner" | "admin"))) && "everyone".starts_with(&q) {
+        out.push(aflos_integration::Suggestion { insert: "@everyone".into(), label: "everyone".into(), detail: "everyone in the Space".into() });
     }
     out
 }
