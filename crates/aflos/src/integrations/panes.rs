@@ -381,6 +381,9 @@ pub(crate) fn chat_actions<'a>(
             press,
         ));
     }
+    if can(Action::Pins) {
+        actions.push(flat("Pins", p.text(), Message::PinsOpen));
+    }
     if can(Action::FindMessages) {
         actions.push(flat("Search", p.text(), Message::SearchOpen));
     }
@@ -395,6 +398,45 @@ pub(crate) fn chat_actions<'a>(
         ));
     }
     actions
+}
+
+/// The pins pane beside a chat.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pins {
+    pub network: Network,
+    pub chat: String,
+    pub list: Vec<aflos_integration::Message>,
+    pub loaded: bool,
+}
+
+pub(crate) fn pins<'a>(s: &'a Pins, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let mut list = column![row![
+        ui::sans("Pinned", 14.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+        ui::icon_button(ui::Icon::Close, Some(Message::PinsClose), false, p, l),
+    ]
+    .align_y(iced::Alignment::Center)]
+    .spacing(6);
+    if !s.loaded {
+        list = list.push(ui::mono("loading…", 11.0, p.text_muted()));
+    } else if s.list.is_empty() {
+        list = list.push(ui::mono("Nothing pinned.", 11.0, p.text_muted()));
+    }
+    for m in &s.list {
+        let when = chrono::DateTime::from_timestamp_millis(m.at_ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        let body: String = if m.text.is_empty() { m.media.first().map(|x| x.name.clone()).unwrap_or_default() } else { m.text.chars().take(240).collect() };
+        let unpin = iced::widget::button(iced::widget::text("Unpin").size(11).color(p.text_muted())).on_press(Message::Pin(m.id.clone(), false)).padding([2, 8]).style(crate::flat_button_style(p));
+        list = list.push(
+            iced::widget::container(
+                column![
+                    row![ui::sans(m.author.clone(), 13.0, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted()).width(Length::Fill), unpin].spacing(6).align_y(iced::Alignment::Center),
+                    iced::widget::text(body).size(13).color(p.text()),
+                ]
+                .spacing(2),
+            )
+            .padding([6, 8]),
+        );
+    }
+    scrollable(list.padding([10, 8])).height(Length::Fill).into()
 }
 
 /// Text input id of the search pane, to focus it on open.

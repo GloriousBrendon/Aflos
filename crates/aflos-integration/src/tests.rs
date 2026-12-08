@@ -128,6 +128,8 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Friends,
         Cmd::Friend { who: s("u2"), act: FriendAct::Block },
         Cmd::FindMessages { chat: s("c1"), query: s("plans"), everywhere: true },
+        Cmd::Pins { chat: s("c1") },
+        Cmd::Pin { chat: s("c1"), message: s("m1"), on: true },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -441,6 +443,7 @@ fn every_event() -> Vec<Event> {
         Event::Threads { chat: s("c1"), threads: vec![ThreadInfo { id: s("t1"), name: s("Plans"), detail: s("3 messages"), archived: false }], forum: true },
         Event::Friends { friends: vec![Friend { id: s("u2"), name: s("Ann"), username: s("ann"), avatar: None, status: Some(s("online")), kind: FriendKind::Incoming }] },
         Event::Found { chat: s("c1"), query: s("plans"), hits: vec![Hit { chat: s("c2"), chat_name: s("general"), message: Message { id: s("m9"), author_id: s("u2"), author: s("Ann"), text: s("our plans"), at_ms: 5, ..Message::default() } }], total: 1 },
+        Event::Pins { chat: s("c1"), messages: vec![Message { id: s("m1"), author_id: s("u2"), author: s("Ann"), text: s("pinned"), at_ms: 5, ..Message::default() }] },
         Event::Show { chat: s("c9") },
         Event::Sources {
             cameras: vec![Source {
@@ -630,9 +633,11 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Friends => 45,
         Cmd::Friend { .. } => 46,
         Cmd::FindMessages { .. } => 47,
+        Cmd::Pins { .. } => 48,
+        Cmd::Pin { .. } => 49,
     }
 }
-const CMD_VARIANTS: usize = 48;
+const CMD_VARIANTS: usize = 50;
 
 fn event_variant(e: &Event) -> usize {
     match e {
@@ -661,9 +666,10 @@ fn event_variant(e: &Event) -> usize {
         Event::Threads { .. } => 22,
         Event::Friends { .. } => 23,
         Event::Found { .. } => 24,
+        Event::Pins { .. } => 25,
     }
 }
-const EVENT_VARIANTS: usize = 25;
+const EVENT_VARIANTS: usize = 26;
 
 #[test]
 fn the_round_trip_lists_have_every_variant() {

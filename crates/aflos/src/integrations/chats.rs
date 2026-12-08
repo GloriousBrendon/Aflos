@@ -319,6 +319,14 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // A chat's pins, for its open pane.
+        Event::Pins { chat, messages } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(x) = session.pins.as_mut().filter(|x| x.network == network && x.chat == *chat)
+            {
+                (x.list, x.loaded) = (messages.clone(), true);
+            }
+        }
         // A search's answer, while it's the one asked.
         Event::Found { query, hits, total, .. } => {
             if let Screen::LoggedIn(session) = &mut state.screen
