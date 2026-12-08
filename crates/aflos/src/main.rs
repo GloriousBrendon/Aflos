@@ -2495,7 +2495,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 let filled: Vec<(String, String)> = form.fields.iter().zip(&form.values).filter(|(_, v)| !v.trim().is_empty()).map(|(f, v)| (f.id.clone(), v.trim().to_string())).collect();
                 let send = match form.target {
                     FormFor::Command(chat, command) => aflos_integration::Cmd::RunCommand { chat, command, options: filled },
-                    FormFor::Modal(id) => aflos_integration::Cmd::SubmitForm { id, values: filled },
+                    FormFor::Modal(id) => aflos_integration::Cmd::SubmitForm { form: id, values: filled },
                 };
                 state.integrations.send(form.network, send);
             }
