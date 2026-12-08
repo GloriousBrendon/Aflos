@@ -560,7 +560,8 @@ fn voice_bar<'a>(
         } else {
             ""
         };
-        people = people.push(text(format!("{}{mark}", m.name)).size(12).color(color));
+        let who = crate::people::Person::Integration { network, id: m.id.clone(), name: m.name.clone() };
+        people = people.push(crate::people::on_right(text(format!("{}{mark}", m.name)).size(12).color(color), who));
     }
     let mut body = column![
         row![
@@ -708,12 +709,14 @@ pub(crate) fn rooms<'a>(
         col = col.push(line);
         for m in &room.members {
             let color = if m.speaking { p.success() } else { p.text() };
-            col = col.push(
+            let who = crate::people::Person::Integration { network, id: m.id.clone(), name: m.name.clone() };
+            col = col.push(crate::people::on_right(
                 container(ui::mono(&m.name, 12.0, color)).padding(iced::Padding {
                     left: 30.0,
                     ..iced::Padding::ZERO
                 }),
-            );
+                who,
+            ));
         }
     }
     col

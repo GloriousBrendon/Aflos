@@ -1445,7 +1445,10 @@ fn boot() -> (App, Task<Message>) {
         accounts: accounts::Panel::default(),
         video: HashMap::new(),
         video_big: false,
-        integrations: integrations::Integrations::new(config.integrations.clone()),
+        integrations: integrations::Integrations {
+            volumes: config.integration_volumes.clone(),
+            ..integrations::Integrations::new(config.integrations.clone())
+        },
         update: Updating::Idle,
         typed: None,
         window_focused: true,

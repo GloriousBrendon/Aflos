@@ -336,7 +336,8 @@ pub(crate) fn members<'a>(
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center);
-                list = list.push(match starts {
+                let who = crate::people::Person::Integration { network, id: id.clone(), name: name.clone() };
+                list = list.push(crate::people::on_right(match starts {
                     true => ui::row_button(
                         line,
                         Message::NewChatStartWith(network, id.clone()),
@@ -347,7 +348,7 @@ pub(crate) fn members<'a>(
                     .padding([4, 8])
                     .into(),
                     false => Element::from(iced::widget::container(line).padding([4, 8])),
-                });
+                }, who));
             }
         }
     }

@@ -371,6 +371,10 @@ pub struct Config {
     pub ptt_key: Option<String>,
     #[serde(default)]
     pub mute_key: Option<String>,
+    /// People's volumes in integrations' calls, and local mutes
+    /// (`integrations::volume_key` to percent and muted).
+    #[serde(default)]
+    pub integration_volumes: std::collections::BTreeMap<String, (u32, bool)>,
     /// Hide my IP (Aflos network): everyone, friends too, is relayed.
     #[serde(default)]
     pub hide_ip: bool,
