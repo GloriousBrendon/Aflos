@@ -2363,6 +2363,9 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                             && let Some(chat) = session.web_chat.as_ref().filter(|c| session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::Suggest)))
                         {
                             state.integrations.send(chat.network, aflos_integration::Cmd::Suggest { chat: chat.id.clone(), query });
+                        } else if let Some(chat) = session.web_chat.as_ref().filter(|c| c.network == Network::Mesh) {
+                            // An Aflos chat's members, from what's here: nothing is asked.
+                            session.suggestions = mesh_spaces::suggest(&state.mesh, &chat.id, &query);
                         }
                     }
                 }
