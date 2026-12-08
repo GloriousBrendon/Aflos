@@ -7,6 +7,7 @@ mod cache;
 #[cfg(test)]
 mod checkpoint;
 mod fx_ui;
+mod hotkeys;
 mod integrations;
 mod mesh_calls;
 mod mesh_dm;
@@ -1227,6 +1228,8 @@ enum Message {
     Profile(profile_ui::Msg),
     /// The person menu (right-click someone).
     People(people::Msg),
+    /// The mute and push-to-talk keys (N3).
+    Keys(hotkeys::Msg),
     Fx(fx_ui::Msg),
     /// The Hide my IP switch (SPEC-connection-privacy P6).
     MeshHideIp(bool),
@@ -1458,6 +1461,8 @@ fn boot() -> (App, Task<Message>) {
         drop_hover: false,
     };
     (app.mesh.muted_spaces, app.mesh.ptt) = (config.muted_spaces.clone(), config.push_to_talk);
+    app.mesh.keys.mute = config.mute_key.clone();
+    app.mesh.keys.ptt = config.ptt_key.clone().unwrap_or_else(|| hotkeys::DEFAULT_PTT.to_string());
     app.mesh.hide_ip = config.hide_ip;
     app.mesh.input_volume = config.input_volume.unwrap_or(100).min(200);
     app.mesh.audio = mesh_ui::AudioPrefs::from_config(&config);
@@ -2460,6 +2465,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::People(msg) => people::update(state, msg),
+        Message::Keys(msg) => hotkeys::update(state, msg),
         Message::OpenCreate => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.create_menu = true;
@@ -3883,17 +3889,17 @@ fn subscription(state: &App) -> Subscription<Message> {
         },
         // Hot-reload the rice: an mtime poll is cheap and works everywhere.
         iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::ThemeCheck),
+        // The mute and push-to-talk keys while Aflos is in the background.
+        if mesh_ui::started(state) {
+            hotkeys::subscription(&state.mesh.keys)
+        } else {
+            Subscription::none()
+        },
         // Global shortcuts work even while an input has focus.
         iced::event::listen_with(|event, status, _window| match event {
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, location, .. })
-                if mesh_calls::ptt_key(&key, location) =>
-            {
-                Some(Message::MeshCall(mesh_calls::Msg::Ptt(true)))
-            }
-            iced::Event::Keyboard(keyboard::Event::KeyReleased { key, location, .. })
-                if mesh_calls::ptt_key(&key, location) =>
-            {
-                Some(Message::MeshCall(mesh_calls::Msg::Ptt(false)))
+            iced::Event::Keyboard(keyboard::Event::KeyReleased { key, location, modifiers, .. }) => {
+                let name = hotkeys::name(&key, location, modifiers)?;
+                Some(Message::Keys(hotkeys::Msg::Key { name, down: false, global: false }))
             }
             // Tab and Shift+Tab move between fields, unless something
             // (a multi-line editor) took the key itself.
@@ -3907,8 +3913,13 @@ fn subscription(state: &App) -> Subscription<Message> {
                 key: keyboard::Key::Named(keyboard::key::Named::Enter),
                 ..
             }) if status == iced::event::Status::Ignored => Some(Message::EnterKey),
-            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                shortcut(key, modifiers)
+            // A shortcut, else maybe the mute or push-to-talk key (or the
+            // one being picked in settings).
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, location, modifiers, repeat, .. }) => {
+                shortcut(key.clone(), modifiers).or_else(|| {
+                    let name = hotkeys::name(&key, location, modifiers).filter(|_| !repeat)?;
+                    Some(Message::Keys(hotkeys::Msg::Key { name, down: true, global: false }))
+                })
             }
             iced::Event::Window(iced::window::Event::Focused) => Some(Message::WindowFocused(true)),
             iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::WindowFocused(false)),
@@ -8116,10 +8127,11 @@ fn voice_page<'a>(
         audio_processing(mesh, prefs, p),
         voice_quality(prefs, p),
         fx_ui::view(mesh, p),
-        button(text(format!("{} Push to talk in Aflos calls: hold Right Ctrl while Aflos is focused", if ptt { "☑" } else { "☐" })).size(13))
+        button(text(format!("{} Push to talk in calls: hold {}", if ptt { "☑" } else { "☐" }, mesh.keys.ptt)).size(13))
             .on_press(Message::MeshCall(mesh_calls::Msg::PttSetting(!ptt)))
             .padding([4, 0])
             .style(flat_button_style(p)),
+        hotkeys::settings(&mesh.keys, p),
         text(discord).size(13).color(p.text_muted()),
         text("Aflos calls have no echo cancellation yet: use headphones, or an EasyEffects input preset with an echo canceller.")
             .size(13)

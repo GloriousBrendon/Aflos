@@ -41,4 +41,9 @@ winresource = "0.1"
 
 # Theme-colored title bar (DWM); already in the tree through winit.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Graphics_Dwm", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_Graphics_Dwm", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+# Global keys (hotkeys.rs): the desktop's GlobalShortcuts portal; already in
+# the tree through rfd.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["tokio"] }

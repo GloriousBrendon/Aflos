@@ -126,6 +126,8 @@ pub(crate) struct Mesh {
     /// Push-to-talk is on (config.toml), and whether its key is held.
     pub ptt: bool,
     pub ptt_down: bool,
+    /// The mute and push-to-talk keys (N3).
+    pub keys: crate::hotkeys::Keys,
     /// Hide my IP is on (config.toml's `hide_ip`).
     pub hide_ip: bool,
     /// Calls' input volume in percent (config.toml's `input_volume`).

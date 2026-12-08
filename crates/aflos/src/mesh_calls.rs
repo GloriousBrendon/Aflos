@@ -37,12 +37,6 @@ pub(crate) enum Msg {
     PersonVolumeSaved,
 }
 
-/// Push-to-talk's key: Right Ctrl, typed into nothing (C10, Q4).
-pub(crate) fn ptt_key(key: &keyboard::Key, location: keyboard::Location) -> bool {
-    matches!(key, keyboard::Key::Named(keyboard::key::Named::Control))
-        && location == keyboard::Location::Right
-}
-
 /// The engine's push-to-talk mode for what's set and held.
 fn ptt_mode(mesh: &mesh_ui::Mesh) -> &'static str {
     match (mesh.ptt, mesh.ptt_down) {
@@ -410,12 +404,6 @@ mod tests {
         assert_eq!(ptt_mode(&m), "down");
         m.ptt_down = false;
         assert_eq!(ptt_mode(&m), "up");
-        let ctrl = keyboard::Key::Named(keyboard::key::Named::Control);
-        assert!(ptt_key(&ctrl, keyboard::Location::Right));
-        assert!(
-            !ptt_key(&ctrl, keyboard::Location::Left),
-            "Left Ctrl is for shortcuts"
-        );
     }
 
     /// Every way a call ends that needs saying says something; a plain end

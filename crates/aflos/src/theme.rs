@@ -362,9 +362,15 @@ pub struct Config {
     /// Aflos Spaces (their IDs) muted: no notification but a mention.
     #[serde(default)]
     pub muted_spaces: Vec<String>,
-    /// Aflos calls send while Right Ctrl is held, instead of on voice.
+    /// Calls send while the push-to-talk key is held, instead of on voice.
     #[serde(default)]
     pub push_to_talk: bool,
+    /// The push-to-talk key (Right Ctrl when unset) and the mute key, as
+    /// `hotkeys::name` writes them; both work while Aflos is in the background.
+    #[serde(default)]
+    pub ptt_key: Option<String>,
+    #[serde(default)]
+    pub mute_key: Option<String>,
     /// Hide my IP (Aflos network): everyone, friends too, is relayed.
     #[serde(default)]
     pub hide_ip: bool,
