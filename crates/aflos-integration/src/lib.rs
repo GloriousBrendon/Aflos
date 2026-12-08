@@ -228,6 +228,12 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         section: Option<String>,
     },
+    /// Older messages in the open chat: the page before `before` (a
+    /// message id), answered with [`Event::Older`].
+    Older {
+        chat: String,
+        before: String,
+    },
     /// Our private note on someone.
     Note {
         who: String,
@@ -391,6 +397,14 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::Older`]: the page before it, oldest first;
+    /// `more` if there's more before these.
+    Older {
+        chat: String,
+        messages: Vec<Message>,
+        #[serde(default)]
+        more: bool,
+    },
 }
 
 /// Someone's profile card.
@@ -506,6 +520,8 @@ pub enum Action {
     PersonVolume,
     /// Profile cards ([`Cmd::Profile`], and [`Cmd::Note`] when it has notes).
     Profile,
+    /// Loading older messages as the person scrolls up ([`Cmd::Older`]).
+    Older,
 }
 
 /// What its calls can do.

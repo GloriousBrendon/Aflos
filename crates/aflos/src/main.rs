@@ -373,6 +373,10 @@ struct Session {
     create_menu: bool,
     /// Whose person menu is open.
     person_menu: Option<people::Person>,
+    /// An integration chat's older pages (P3): the chat, the pages loaded so
+    /// far, the latest it sent, the oldest id asked about, and whether
+    /// there's more.
+    int_history: integrations::chats::History,
     /// Whose integration profile card is open (P2), and our note being typed.
     card: Option<(Network, String)>,
     card_note: String,
@@ -538,6 +542,7 @@ impl Session {
             create_menu: false,
             person_menu: None,
             card: None,
+            int_history: Default::default(),
             card_note: String::new(),
             avatars: HashMap::new(),
         }
@@ -1320,7 +1325,8 @@ enum Message {
     /// The mouse entered / left a message (by web id).
     HoverMessage(String),
     /// The timeline scrolled: nothing is hovered until the mouse moves.
-    TimelineScrolled,
+    /// The timeline scrolled; `true` near its top (load older messages).
+    TimelineScrolled(bool),
     UnhoverMessage(String),
     /// Open or close a message's quick-reaction strip.
     ToggleReactPicker(String),
@@ -3238,9 +3244,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
-        Message::TimelineScrolled => {
+        Message::TimelineScrolled(top) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.hovered = None;
+            }
+            if top {
+                integrations::chats::older(state);
             }
             Task::none()
         }
@@ -5661,11 +5670,8 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         )
         .height(Length::Fill)
         .anchor_bottom();
-        col = col.push(if session.hovered.is_some() {
-            timeline.on_scroll(|_| Message::TimelineScrolled)
-        } else {
-            timeline
-        });
+        // Near the top (anchored at the bottom, so reversed): older messages.
+        col = col.push(timeline.on_scroll(|v| Message::TimelineScrolled(v.absolute_offset_reversed().y < 300.0)));
         if let Some(status) = &session.status {
             col = col.push(container(text(status.clone()).size(13).color(p.danger())).padding([0, 16]));
         }
