@@ -732,6 +732,13 @@ pub struct Message {
     pub author: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// `#rrggbb`: the author's name colour here (a role's), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_color: Option<String>,
+    /// Custom emoji in the text: each `name` (as written, like `:wave:`)
+    /// is drawn as its picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emoji: Vec<InlineEmoji>,
     /// The text (with Aflos's formatting: `**bold**`, `*italic*`, `` `code` ``,
     /// links), or for a system message, what happened.
     #[serde(default)]
@@ -784,6 +791,14 @@ pub struct Media {
     /// A small preview: a [`Cmd::Fetch`] key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+}
+
+/// A custom emoji drawn inline: `name` in the text, `key` its picture
+/// (a [`Cmd::Fetch`] key).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InlineEmoji {
+    pub name: String,
+    pub key: String,
 }
 
 /// A link preview or a rich card under a message.

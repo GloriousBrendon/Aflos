@@ -98,7 +98,7 @@ each.
 | Status dot | (always) | | `status`: `signed_out`, `connecting`, `online`, `offline` |
 | Sign-in | `sign_in`: `form`, `code`, `qr`, `web` | `sign_in` (form values), `sign_in_code`, `sign_out` | `sign_in` with a `step`: `form`, `code`, `qr`, `web`, `failed` |
 | Chat list | (always, once online) | | `chats`: every chat in `sections`, sent whole on any change |
-| Messages | | `open` | `messages`: the open chat's latest, oldest first; each may carry `embeds` (link previews and cards: title, url, text, color, provider, author, footer, fields, image) |
+| Messages | | `open` | `messages`: the open chat's latest, oldest first; each may carry `author_color` (`#rrggbb`, the name's colour), `emoji` (custom emoji in the text: `name` as written, `key` its picture) and `embeds` (link previews and cards: title, url, text, color, provider, author, footer, fields, image) |
 | Aflos in the background | | `away` (`on`: true or false), on every change | nothing: hold read marks and show offline while away, if your network has them. Aflos ignores the answer |
 | Sending | `actions`: `send`, `reply` | `send` | the new message in `messages` |
 | Reactions, edits, deleting, forwarding | `react`, `edit`, `delete`, `delete_for_everyone`, `forward` | the matching command | the changed `messages` |

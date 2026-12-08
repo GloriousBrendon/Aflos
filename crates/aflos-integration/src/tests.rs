@@ -289,6 +289,8 @@ fn every_event() -> Vec<Event> {
                 author_id: s("u1"),
                 author: s("Ann"),
                 avatar: Some(s("av:u1")),
+                author_color: Some(s("#e91e63")),
+                emoji: vec![InlineEmoji { name: s(":wave:"), key: s("emoji:1") }],
                 text: s("look"),
                 system: false,
                 mine: false,
