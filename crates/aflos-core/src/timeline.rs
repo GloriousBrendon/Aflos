@@ -69,6 +69,8 @@ pub enum MessageKind {
     Card(Box<CardInfo>),
     /// A poll (an integration's): its question and answers, voted on.
     Poll(Box<PollInfo>),
+    /// Buttons and menus under a message (an integration's), in rows.
+    Controls(Box<Vec<Vec<Control>>>),
     /// A join, leave, rename...: drawn as a small mono line, not a message.
     System,
     /// Encrypted and we don't have the key.
@@ -87,6 +89,20 @@ pub struct CardInfo {
     pub footer: String,
     /// Name and value pairs.
     pub fields: Vec<(String, String)>,
+}
+
+/// A button, link or menu under a message.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Control {
+    pub id: String,
+    pub label: String,
+    /// `primary`, `secondary`, `success` or `danger`.
+    pub style: String,
+    /// A link's address.
+    pub url: Option<String>,
+    pub disabled: bool,
+    /// A menu's: its prompt and (value, label) choices; none for a button.
+    pub menu: Option<(String, Vec<(String, String)>)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

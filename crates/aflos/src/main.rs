@@ -318,6 +318,10 @@ struct Session {
     pick_query: String,
     /// An integration's friends view in the chat pane, while open.
     int_friends: Option<integrations::panes::Friends>,
+    /// The open integration chat's `/` commands, once asked for.
+    commands: Option<(Network, String, Vec<aflos_integration::SlashCommand>)>,
+    /// A form being filled in (a command's options, a bot's form).
+    form: Option<FormState>,
     /// A voice note being recorded for an integration chat: where it goes.
     recording: Option<(WebChat, aflos_core::Recorder)>,
     /// The pins pane beside an integration chat, while open.
@@ -417,6 +421,57 @@ fn draft(session: &Session) -> String {
 
 fn focus_composer() -> Task<Message> {
     iced::widget::operation::focus(iced::widget::Id::new(COMPOSER_INPUT))
+}
+
+/// What a form being filled in is for.
+#[derive(Debug, Clone)]
+enum FormFor {
+    /// A command's options: (chat, command id).
+    Command(String, String),
+    /// A bot's form, by its id.
+    Modal(String),
+}
+
+/// A form on screen: a command's options or a bot's form.
+#[derive(Debug, Clone)]
+struct FormState {
+    network: Network,
+    target: FormFor,
+    title: String,
+    fields: Vec<aflos_integration::FormField>,
+    values: Vec<String>,
+}
+
+impl FormState {
+    fn new(network: Network, target: FormFor, title: String, fields: Vec<aflos_integration::FormField>) -> Self {
+        let values = fields.iter().map(|f| f.value.clone()).collect();
+        Self { network, target, title, fields, values }
+    }
+
+    /// A command's options as fields: choices as a menu, yes/no for a switch.
+    fn for_command(network: Network, chat: String, command: &aflos_integration::SlashCommand) -> Self {
+        let fields = command
+            .options
+            .iter()
+            .map(|o| {
+                let choices = if o.kind == "boolean" {
+                    ["true", "false"].map(|v| aflos_integration::Choice { value: v.into(), label: v.into(), description: String::new() }).to_vec()
+                } else {
+                    o.choices.clone()
+                };
+                aflos_integration::FormField {
+                    id: o.name.clone(),
+                    label: if o.description.is_empty() { o.name.clone() } else { format!("{} — {}", o.name, o.description) },
+                    kind: if choices.is_empty() { "short".into() } else { "choice".into() },
+                    required: o.required,
+                    placeholder: o.kind.clone(),
+                    value: String::new(),
+                    choices,
+                }
+            })
+            .collect();
+        Self::new(network, FormFor::Command(chat, command.id.clone()), format!("/{}", command.name), fields)
+    }
 }
 
 /// An integration chat's custom emoji and stickers ([`aflos_integration::Event::Emojis`]).
@@ -571,6 +626,8 @@ impl Session {
             search: None,
             pins: None,
             recording: None,
+            commands: None,
+            form: None,
             int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
@@ -1261,6 +1318,14 @@ enum Message {
     /// section's chats or not, and run it.
     SearchOpen,
     SearchClose,
+    /// A button pressed or a menu picked: (message web id, component id, values).
+    Press(String, String, Vec<String>),
+    /// A `/` command picked (its id): run, or its options asked for first.
+    CommandPick(String),
+    /// The form on screen: a field's value, send it, close it.
+    FormValue(usize, String),
+    FormSubmit,
+    FormClose,
     /// The composer's mic: start a voice note, or stop and send it; drop it.
     VoiceNote,
     VoiceNoteCancel,
@@ -2267,6 +2332,15 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 }
                 let edit = action.is_edit();
                 session.message_draft.perform(action);
+                // A `/` starting the draft: the chat's commands, asked for once.
+                if edit
+                    && session.message_draft.text().starts_with('/')
+                    && let Some(chat) = session.web_chat.as_ref().filter(|c| session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::Interactions)))
+                    && !session.commands.as_ref().is_some_and(|(n, c, _)| *n == chat.network && *c == chat.id)
+                {
+                    session.commands = Some((chat.network, chat.id.clone(), Vec::new()));
+                    state.integrations.send(chat.network, aflos_integration::Cmd::Commands { chat: chat.id.clone() });
+                }
                 // An `@name` or `#channel` being typed at the end: ask what it could be.
                 if edit {
                     let draft = session.message_draft.text();
@@ -2382,6 +2456,54 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         (Err(err), _) => session.status = Some(format!("Voice note not sent: {err}")),
                     }
                 }
+            }
+            Task::none()
+        }
+        Message::Press(message, component, values) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                state.integrations.send(chat.network, aflos_integration::Cmd::Press { chat: chat.id, message, component, values });
+            }
+            Task::none()
+        }
+        Message::CommandPick(id) => {
+            let Screen::LoggedIn(session) = &mut state.screen else { return Task::none() };
+            let Some((network, chat, commands)) = &session.commands else { return Task::none() };
+            let Some(command) = commands.iter().find(|c| c.id == id) else { return Task::none() };
+            if command.options.is_empty() {
+                state.integrations.send(*network, aflos_integration::Cmd::RunCommand { chat: chat.clone(), command: id, options: Vec::new() });
+            } else {
+                session.form = Some(FormState::for_command(*network, chat.clone(), command));
+            }
+            session.message_draft = text_editor::Content::new();
+            Task::none()
+        }
+        Message::FormValue(i, value) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(form) = &mut session.form
+                && let Some(v) = form.values.get_mut(i)
+            {
+                *v = value;
+            }
+            Task::none()
+        }
+        Message::FormSubmit => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(form) = session.form.take()
+            {
+                let filled: Vec<(String, String)> = form.fields.iter().zip(&form.values).filter(|(_, v)| !v.trim().is_empty()).map(|(f, v)| (f.id.clone(), v.trim().to_string())).collect();
+                let send = match form.target {
+                    FormFor::Command(chat, command) => aflos_integration::Cmd::RunCommand { chat, command, options: filled },
+                    FormFor::Modal(id) => aflos_integration::Cmd::SubmitForm { form: id, values: filled },
+                };
+                state.integrations.send(form.network, send);
+            }
+            Task::none()
+        }
+        Message::FormClose => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.form = None;
             }
             Task::none()
         }
@@ -2620,7 +2742,19 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             // Keep the picker open for several in a row; back to typing.
             iced::widget::operation::focus(iced::widget::Id::new(COMPOSER_INPUT))
         }
-        Message::SendMessage => Task::batch([send_message(state), focus_composer()]),
+        Message::SendMessage => {
+            // `/name` of one of the chat's commands: run it, not send it.
+            if let Screen::LoggedIn(session) = &state.screen
+                && let Some((_, _, commands)) = &session.commands
+            {
+                let draft = session.message_draft.text();
+                let name = draft.trim().strip_prefix('/').unwrap_or("");
+                if let Some(command) = commands.iter().find(|c| !name.is_empty() && c.name == name) {
+                    return update(state, Message::CommandPick(command.id.clone()));
+                }
+            }
+            Task::batch([send_message(state), focus_composer()])
+        }
         Message::MessageSent(result) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.status = match result {
@@ -3382,6 +3516,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.selected_room = None;
             session.int_friends = None;
             session.recording = None;
+            session.commands = None;
             session.web_chat = Some(channel);
             (session.hovered, session.reacting, session.replying, session.editing) = (None, None, None, None);
             (session.mesh_mine, session.mesh_editable, session.web_marks) = Default::default();
@@ -4765,6 +4900,8 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             stack![shell, join_server_view(dialog, true, p, l)].into()
         } else if session.create_menu {
             stack![shell, create_view(session, state, p, l)].into()
+        } else if let Some(form) = &session.form {
+            stack![shell, form_view(form, p, l)].into()
         } else if session.jump.is_some() {
             stack![shell, jump_palette(session, state, p, l)].into()
         } else if let Some(picker) = &session.new_chat {
@@ -6195,6 +6332,26 @@ fn composer<'a>(
     if session.emoji_open {
         outer = outer.push(emoji_picker(session, p, l));
     }
+    // The chat's `/` commands that start with what's typed.
+    let draft = session.message_draft.text();
+    if let (Some(typed), Some((_, _, commands))) = (draft.strip_prefix('/').filter(|t| !t.contains(char::is_whitespace)), &session.commands) {
+        let mut list = column![].spacing(0);
+        for c in commands.iter().filter(|c| c.name.starts_with(typed.trim())).take(8) {
+            list = list.push(
+                button(row![ui::sans(format!("/{}", c.name), 13.0, Weight::Semibold, p.text_bright()), ui::mono(format!("{} · {}", c.app, c.description), 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
+                    .on_press(Message::CommandPick(c.id.clone()))
+                    .width(Length::Fill)
+                    .padding([4, 8])
+                    .style(flat_button_style(p)),
+            );
+        }
+        let (fill, edge) = (p.background(), p.border_ctrl());
+        outer = outer.push(container(list).padding(4).max_width(520).style(move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(6).color(edge).width(1),
+            ..container::Style::default()
+        }));
+    }
     if !session.suggestions.is_empty() {
         let mut list = column![].spacing(0);
         for s in session.suggestions.iter().take(8) {
@@ -6871,6 +7028,96 @@ fn bubble_row<'a>(
     )
 }
 
+/// A message's buttons, links and menus, row by row.
+fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: &'a theme::Palette) -> Element<'a, Message> {
+    let mut col = column![].spacing(6);
+    for r in rows {
+        let mut line = row![].spacing(6);
+        for c in r {
+            if let Some((placeholder, choices)) = &c.menu {
+                let labels: Vec<String> = choices.iter().map(|(_, l)| l.clone()).collect();
+                let (choices, msg, cid) = (choices.clone(), id.map(str::to_string), c.id.clone());
+                let mut menu = iced::widget::pick_list(labels, None::<String>, move |label: String| {
+                    let value = choices.iter().find(|(_, l)| *l == label).map(|(v, _)| v.clone()).unwrap_or(label);
+                    match &msg {
+                        Some(m) => Message::Press(m.clone(), cid.clone(), vec![value]),
+                        None => Message::Noop,
+                    }
+                })
+                .text_size(13)
+                .padding([5, 8]);
+                if !placeholder.is_empty() {
+                    menu = menu.placeholder(placeholder.clone());
+                }
+                line = line.push(menu);
+                continue;
+            }
+            let (fill, fg) = match c.style.as_str() {
+                "primary" => (p.accent(), p.accent_text()),
+                "success" => (p.success(), p.accent_text()),
+                "danger" => (p.danger(), p.accent_text()),
+                _ => (p.surface_alt(), p.text_bright()),
+            };
+            let label = if c.url.is_some() { format!("{} ↗", c.label) } else { c.label.clone() };
+            let press = match (&c.url, id) {
+                _ if c.disabled => None,
+                (Some(url), _) => Some(Message::OpenUrl(url.clone())),
+                (None, Some(m)) => Some(Message::Press(m.to_string(), c.id.clone(), Vec::new())),
+                (None, None) => None,
+            };
+            let fill = if c.disabled { theme::alpha(fill, 0.5) } else { fill };
+            line = line.push(
+                button(text(label).size(13).color(fg))
+                    .on_press_maybe(press)
+                    .padding([5, 12])
+                    .style(move |_, _| button::Style { background: Some(fill.into()), border: iced::border::rounded(4), ..button::Style::default() }),
+            );
+        }
+        col = col.push(line.wrap());
+    }
+    col.into()
+}
+
+/// A form over everything: a command's options or a bot's form.
+fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let mut col = column![row![
+        ui::sans(&form.title, 16.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+        ui::icon_button(ui::Icon::Close, Some(Message::FormClose), false, p, l),
+    ]
+    .align_y(iced::Alignment::Center)]
+    .spacing(10);
+    for (i, (field, value)) in form.fields.iter().zip(&form.values).enumerate() {
+        let label = if field.required { format!("{} *", field.label) } else { field.label.clone() };
+        col = col.push(ui::mono(label, 11.0, p.text_muted()));
+        col = col.push(match field.kind.as_str() {
+            "choice" => {
+                let labels: Vec<String> = field.choices.iter().map(|c| c.label.clone()).collect();
+                let picked = field.choices.iter().find(|c| c.value == *value).map(|c| c.label.clone());
+                let choices = field.choices.clone();
+                Element::from(
+                    iced::widget::pick_list(labels, picked, move |label: String| {
+                        Message::FormValue(i, choices.iter().find(|c| c.label == label).map(|c| c.value.clone()).unwrap_or(label))
+                    })
+                    .placeholder(field.placeholder.clone())
+                    .width(Length::Fill)
+                    .text_size(13),
+                )
+            }
+            _ => text_input(&field.placeholder, value).on_input(move |v| Message::FormValue(i, v)).on_submit(Message::FormSubmit).size(13).padding([6, 8]).into(),
+        });
+    }
+    let ready = form.fields.iter().zip(&form.values).all(|(f, v)| !f.required || !v.trim().is_empty());
+    col = col.push(ui::primary_button(ui::sans("Submit", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::FormSubmit), p, l));
+    let scrim = theme::alpha(p.background(), 0.6);
+    container(iced::widget::opaque(ui::pane(scrollable(col.padding(16)).height(Length::Shrink), true, p, l, false).max_width(520)))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .padding(iced::Padding { top: 96.0, ..iced::Padding::ZERO })
+        .style(move |_| container::Style { background: Some(scrim.into()), ..container::Style::default() })
+        .into()
+}
+
 /// A poll: each answer a button with its share of the votes, ours ticked;
 /// a click picks it (or, picked, takes it back).
 fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme::Palette) -> Element<'a, Message> {
@@ -6995,6 +7242,7 @@ fn message_content<'a>(
         }
         MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p)),
         MessageKind::Poll(poll) => col = col.push(poll_view(poll, message.web_id.as_deref(), p)),
+        MessageKind::Controls(rows) => col = col.push(controls_view(rows, message.web_id.as_deref(), p)),
         MessageKind::Emote => {
             col = col.push(
                 text(format!("* {} {}", message.sender_name, message.body))

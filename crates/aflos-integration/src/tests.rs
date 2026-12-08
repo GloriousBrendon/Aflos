@@ -132,6 +132,10 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Pin { chat: s("c1"), message: s("m1"), on: true },
         Cmd::Vote { chat: s("c1"), message: s("m1"), answers: vec![s("1")] },
         Cmd::SendVoice { chat: s("c1"), path: "/tmp/v.ogg".into(), duration_ms: 1500, waveform: vec![0, 128, 255] },
+        Cmd::Press { chat: s("c1"), message: s("m1"), component: s("ok"), values: vec![s("a")] },
+        Cmd::Commands { chat: s("c1") },
+        Cmd::RunCommand { chat: s("c1"), command: s("99"), options: vec![(s("sides"), s("6"))] },
+        Cmd::SubmitForm { form: s("f1"), values: vec![(s("why"), s("because"))] },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -304,6 +308,7 @@ fn every_event() -> Vec<Event> {
                 author_color: Some(s("#e91e63")),
                 emoji: vec![InlineEmoji { name: s(":wave:"), key: s("emoji:1") }],
                 poll: Some(Poll { question: s("Lunch?"), answers: vec![PollAnswer { id: s("1"), text: s("Yes"), votes: 2, mine: true }], multi: false, ends_ms: Some(9), closed: false }),
+                components: vec![vec![Component { kind: ComponentKind::Select, id: s("pick"), placeholder: s("Choose"), options: vec![Choice { value: s("a"), label: s("A"), description: String::new() }], ..Component::default() }]],
                 text: s("look"),
                 system: false,
                 mine: false,
@@ -447,6 +452,8 @@ fn every_event() -> Vec<Event> {
         Event::Friends { friends: vec![Friend { id: s("u2"), name: s("Ann"), username: s("ann"), avatar: None, status: Some(s("online")), kind: FriendKind::Incoming }] },
         Event::Found { chat: s("c1"), query: s("plans"), hits: vec![Hit { chat: s("c2"), chat_name: s("general"), message: Message { id: s("m9"), author_id: s("u2"), author: s("Ann"), text: s("our plans"), at_ms: 5, ..Message::default() } }], total: 1 },
         Event::Pins { chat: s("c1"), messages: vec![Message { id: s("m1"), author_id: s("u2"), author: s("Ann"), text: s("pinned"), at_ms: 5, ..Message::default() }] },
+        Event::Commands { chat: s("c1"), commands: vec![SlashCommand { id: s("99"), name: s("roll"), description: s("Roll a die"), app: s("Dice"), options: vec![CommandOption { name: s("sides"), description: String::new(), kind: s("integer"), required: true, choices: Vec::new() }] }] },
+        Event::Form(Form { id: s("f1"), title: s("Why?"), fields: vec![FormField { id: s("why"), label: s("Reason"), kind: s("paragraph"), required: true, ..FormField::default() }] }),
         Event::Show { chat: s("c9") },
         Event::Sources {
             cameras: vec![Source {
@@ -640,9 +647,13 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Pin { .. } => 49,
         Cmd::Vote { .. } => 50,
         Cmd::SendVoice { .. } => 51,
+        Cmd::Press { .. } => 52,
+        Cmd::Commands { .. } => 53,
+        Cmd::RunCommand { .. } => 54,
+        Cmd::SubmitForm { .. } => 55,
     }
 }
-const CMD_VARIANTS: usize = 52;
+const CMD_VARIANTS: usize = 56;
 
 fn event_variant(e: &Event) -> usize {
     match e {
@@ -672,9 +683,11 @@ fn event_variant(e: &Event) -> usize {
         Event::Friends { .. } => 23,
         Event::Found { .. } => 24,
         Event::Pins { .. } => 25,
+        Event::Commands { .. } => 26,
+        Event::Form(_) => 27,
     }
 }
-const EVENT_VARIANTS: usize = 26;
+const EVENT_VARIANTS: usize = 28;
 
 #[test]
 fn the_round_trip_lists_have_every_variant() {

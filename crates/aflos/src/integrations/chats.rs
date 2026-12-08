@@ -180,6 +180,25 @@ pub(crate) fn timeline(
             };
             timeline.push(row(poll.question.clone(), MessageKind::Poll(Box::new(info))));
         }
+        if !m.components.is_empty() {
+            let rows = m
+                .components
+                .iter()
+                .map(|r| {
+                    r.iter()
+                        .map(|c| aflos_core::Control {
+                            id: c.id.clone(),
+                            label: c.label.clone(),
+                            style: c.style.clone(),
+                            url: c.url.clone(),
+                            disabled: c.disabled,
+                            menu: (c.kind == aflos_integration::ComponentKind::Select).then(|| (c.placeholder.clone(), c.options.iter().map(|o| (o.value.clone(), o.label.clone())).collect())),
+                        })
+                        .collect()
+                })
+                .collect();
+            timeline.push(row(String::new(), MessageKind::Controls(Box::new(rows))));
+        }
         // Each card, then its picture.
         for e in &m.embeds {
             let card = aflos_core::CardInfo {
@@ -327,6 +346,20 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 session.timeline = timeline(network, &all);
                 let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
                 load_web_media(session, &clients);
+            }
+        }
+        // The `/` commands of the open chat.
+        Event::Commands { chat, commands } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && session.web_chat.as_ref().is_some_and(|c| c.network == network && c.id == *chat)
+            {
+                session.commands = Some((network, chat.clone(), commands.clone()));
+            }
+        }
+        // A bot's form.
+        Event::Form(form) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.form = Some(crate::FormState::new(network, crate::FormFor::Modal(form.id.clone()), form.title.clone(), form.fields.clone()));
             }
         }
         // A chat's pins, for its open pane.
