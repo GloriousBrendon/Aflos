@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **WhatsApp and Discord are no longer built in.** Signing in to personal
   WhatsApp and Discord accounts from another app is against their terms of
