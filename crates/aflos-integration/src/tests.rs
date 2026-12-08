@@ -125,6 +125,8 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Suggest { chat: s("c1"), query: s("@an") },
         Cmd::Threads { chat: s("c1") },
         Cmd::CreateThread { chat: s("c1"), name: s("Plans"), text: s("first") },
+        Cmd::Friends,
+        Cmd::Friend { who: s("u2"), act: FriendAct::Block },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -436,6 +438,7 @@ fn every_event() -> Vec<Event> {
         Event::Emojis { chat: s("c1"), emoji: vec![Pickable { id: s(":wave:"), name: s("wave"), key: s("e1"), section: s("Home"), usable: true }], stickers: vec![Pickable { id: s("st1"), name: s("hi"), key: s("k1"), section: String::new(), usable: false }] },
         Event::Suggestions { chat: s("c1"), query: s("@an"), items: vec![Suggestion { insert: s("@ann"), label: s("Ann"), detail: s("ann") }] },
         Event::Threads { chat: s("c1"), threads: vec![ThreadInfo { id: s("t1"), name: s("Plans"), detail: s("3 messages"), archived: false }], forum: true },
+        Event::Friends { friends: vec![Friend { id: s("u2"), name: s("Ann"), username: s("ann"), avatar: None, status: Some(s("online")), kind: FriendKind::Incoming }] },
         Event::Show { chat: s("c9") },
         Event::Sources {
             cameras: vec![Source {
@@ -622,9 +625,11 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Suggest { .. } => 42,
         Cmd::Threads { .. } => 43,
         Cmd::CreateThread { .. } => 44,
+        Cmd::Friends => 45,
+        Cmd::Friend { .. } => 46,
     }
 }
-const CMD_VARIANTS: usize = 45;
+const CMD_VARIANTS: usize = 47;
 
 fn event_variant(e: &Event) -> usize {
     match e {
@@ -651,9 +656,10 @@ fn event_variant(e: &Event) -> usize {
         Event::Emojis { .. } => 20,
         Event::Suggestions { .. } => 21,
         Event::Threads { .. } => 22,
+        Event::Friends { .. } => 23,
     }
 }
-const EVENT_VARIANTS: usize = 23;
+const EVENT_VARIANTS: usize = 24;
 
 #[test]
 fn the_round_trip_lists_have_every_variant() {

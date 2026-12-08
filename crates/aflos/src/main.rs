@@ -316,6 +316,8 @@ struct Session {
     /// what's typed in its search.
     picks: Option<Picks>,
     pick_query: String,
+    /// An integration's friends view in the chat pane, while open.
+    int_friends: Option<integrations::panes::Friends>,
     /// The threads pane beside an integration chat, while open.
     threads: Option<integrations::panes::Threads>,
     /// The `@` or `#` being typed in an integration chat, and what it could be.
@@ -560,6 +562,7 @@ impl Session {
             picks: None,
             pick_query: String::new(),
             threads: None,
+            int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
             pending_attachment: None,
@@ -1245,6 +1248,12 @@ enum Message {
     /// and first message, create it.
     ThreadsOpen,
     ThreadsClose,
+    /// An integration's friends view: open it, pick a tab, type a name to
+    /// add, and act on someone.
+    IntFriendsOpen(Network),
+    IntFriendsTab(integrations::panes::FriendTab),
+    IntFriendName(String),
+    IntFriendAct(String, aflos_integration::FriendAct),
     ThreadName(String),
     ThreadText(String),
     ThreadCreate,
@@ -2260,6 +2269,44 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::IntFriendsOpen(network) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                state.integrations.send(network, aflos_integration::Cmd::Friends);
+                session.int_friends = Some(integrations::panes::Friends { network, ..Default::default() });
+                session.web_chat = None;
+                session.selected_room = None;
+                session.threads = None;
+            }
+            Task::none()
+        }
+        Message::IntFriendsTab(tab) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(f) = &mut session.int_friends
+            {
+                f.tab = tab;
+            }
+            Task::none()
+        }
+        Message::IntFriendName(name) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(f) = &mut session.int_friends
+            {
+                f.add = name;
+            }
+            Task::none()
+        }
+        Message::IntFriendAct(who, act) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(f) = &mut session.int_friends
+                && !who.trim().is_empty()
+            {
+                state.integrations.send(f.network, aflos_integration::Cmd::Friend { who: who.trim().to_string(), act });
+                if act == aflos_integration::FriendAct::Add {
+                    f.add.clear();
+                }
+            }
+            Task::none()
+        }
         Message::ThreadsClose => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.threads = None;
@@ -3194,6 +3241,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 session.status = Some(format!("{name} isn't running."));
             }
             session.selected_room = None;
+            session.int_friends = None;
             session.web_chat = Some(channel);
             (session.hovered, session.reacting, session.replying, session.editing) = (None, None, None, None);
             (session.mesh_mine, session.mesh_editable, session.web_marks) = Default::default();
@@ -5426,6 +5474,9 @@ fn channel_pane<'a>(
     for row in integrations::panes::archived(session, state, shows, p, l) {
         list = list.push(row);
     }
+    for row in integrations::panes::friends_rows(session, state, shows, p, l) {
+        list = list.push(row);
+    }
     for (label, rooms) in sections {
         let dm_section = home && label == "Direct messages";
         let mut rows: Vec<(u64, Element<'a, Message>)> = rooms
@@ -5705,6 +5756,9 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
     }
     if let Some(profile) = profile_ui::page(session, state) {
         return profile;
+    }
+    if let Some(friends) = &session.int_friends {
+        return integrations::panes::friends(friends, session, state, &state.palette, &state.layout);
     }
     let (p, l) = (&state.palette, &state.layout);
     let room = selected_room(session);

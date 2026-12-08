@@ -57,6 +57,8 @@ pub(crate) struct Live {
     pub sources: Option<Vec<crate::ShareChoice>>,
     /// The last profile card it sent.
     pub profile: Option<aflos_integration::Profile>,
+    /// Its friends view: friends, requests, blocks (never Aflos's own).
+    pub friends: Vec<aflos_integration::Friend>,
     /// Sections' member lists, once asked for.
     pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
     /// What it may use (spec T3): what its consent card listed.

@@ -319,6 +319,21 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // Its friends view, and their pictures.
+        Event::Friends { friends } => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
+                for key in friends.iter().filter_map(|f| f.avatar.as_deref()) {
+                    let url = url(network, FetchForm::Original, key);
+                    if crate::wants(&mut session.avatars, crate::cache::Kind::Avatar, &url) {
+                        clients.fetch_media(&url);
+                    }
+                }
+            }
+            if let Some(live) = state.integrations.live_mut(network) {
+                live.friends = friends.clone();
+            }
+        }
         // A chat's threads, for its open pane.
         Event::Threads { chat, threads, forum } => {
             if let Screen::LoggedIn(session) = &mut state.screen

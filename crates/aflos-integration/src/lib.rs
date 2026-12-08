@@ -233,6 +233,15 @@ pub enum Cmd {
     Emojis {
         chat: String,
     },
+    /// Our friends on the network, and requests and blocks: answered with
+    /// [`Event::Friends`] (and again whenever they change).
+    Friends,
+    /// One change to them, by the person: always one at a time (no bulk
+    /// adds). `Add`'s `who` is the name the person typed.
+    Friend {
+        who: String,
+        act: FriendAct,
+    },
     /// A chat's threads (or a forum's posts), answered with [`Event::Threads`].
     /// A thread opens, and is written in, as a chat of its own.
     Threads {
@@ -427,6 +436,11 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::Friends`], sent again when they change.
+    Friends {
+        #[serde(default)]
+        friends: Vec<Friend>,
+    },
     /// The answer to [`Cmd::Threads`]: latest first. `forum`: its threads
     /// are posts, and a new one needs a first message.
     Threads {
@@ -459,6 +473,44 @@ pub enum Event {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// Someone on the friends view.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Friend {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// `online`, `idle`, `dnd` or `offline`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    pub kind: FriendKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FriendKind {
+    #[default]
+    Friend,
+    /// They asked us.
+    Incoming,
+    /// We asked them.
+    Outgoing,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FriendAct {
+    /// Ask someone (by name) to be friends.
+    Add,
+    Accept,
+    /// Unfriend, decline, cancel a request or unblock.
+    Remove,
+    Block,
 }
 
 /// A thread or a forum post: its `id` is a chat.
@@ -623,6 +675,7 @@ pub enum Action {
     Emojis,
     Suggest,
     Threads,
+    Friends,
 }
 
 /// What its calls can do.
