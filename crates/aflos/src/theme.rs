@@ -396,6 +396,9 @@ pub struct Config {
     /// Each person's volume in Aflos calls, by `mesh1…` ID, in percent.
     #[serde(default)]
     pub person_volumes: std::collections::BTreeMap<String, u32>,
+    /// The soundboard's clips, by path (PLAN-video Task 7).
+    #[serde(default)]
+    pub soundboard: Vec<String>,
     /// Play a friend's profile song when their profile opens (off: SPEC-profile PR10).
     #[serde(default)]
     pub autoplay_songs: bool,

@@ -127,6 +127,9 @@ pub(crate) struct Mesh {
     pub share_fps: u32,
     /// A screen share goes without its sound (it goes with it by default).
     pub share_quiet: bool,
+    /// The soundboard's clips (paths), and whether it's open in the call bar.
+    pub soundboard: Vec<String>,
+    pub board_open: bool,
     /// Who's in each voice channel: by Space and channel ID.
     pub voice: HashMap<(String, String), Vec<String>>,
     /// Push-to-talk is on (config.toml), and whether its key is held.
