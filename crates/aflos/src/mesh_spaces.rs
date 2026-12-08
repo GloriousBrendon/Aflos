@@ -31,6 +31,17 @@ pub(crate) fn send(
     text: &str,
     reply_to: Option<&str>,
 ) {
+    send_with(node, spaces, chat, text, reply_to, None);
+}
+/// A line, with a link preview we fetched (SPEC-link-previews LP4).
+pub(crate) fn send_with(
+    node: &mesh::Node,
+    spaces: &[mesh::Space],
+    chat: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    embed: Option<&str>,
+) {
     match split(chat) {
         Some((s, c)) => {
             let mentions = spaces
@@ -38,9 +49,15 @@ pub(crate) fn send(
                 .find(|x| x.id == s)
                 .map(|x| mentions_in(x, text))
                 .unwrap_or_default();
-            node.space_send(s, c, text, reply_to, &mentions);
+            match embed {
+                Some(e) => node.space_send_embed(s, c, text, reply_to, e, &mentions),
+                None => node.space_send(s, c, text, reply_to, &mentions),
+            }
         }
-        None => node.dm_send(chat, text, reply_to),
+        None => match embed {
+            Some(e) => node.dm_send_embed(chat, text, reply_to, e),
+            None => node.dm_send(chat, text, reply_to),
+        },
     }
 }
 pub(crate) fn typing(node: &mesh::Node, chat: &str) {

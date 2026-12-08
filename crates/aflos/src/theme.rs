@@ -378,6 +378,9 @@ pub struct Config {
     /// Hide my IP (Aflos network): everyone, friends too, is relayed.
     #[serde(default)]
     pub hide_ip: bool,
+    /// Fetch previews of links we send in Aflos chats (off: SPEC-link-previews LP1).
+    #[serde(default)]
+    pub link_previews: bool,
     /// Aflos calls' input volume, in percent (100 when unset).
     #[serde(default)]
     pub input_volume: Option<u32>,
