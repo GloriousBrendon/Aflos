@@ -318,6 +318,8 @@ struct Session {
     pick_query: String,
     /// An integration's friends view in the chat pane, while open.
     int_friends: Option<integrations::panes::Friends>,
+    /// The search pane beside an integration chat, while open.
+    search: Option<integrations::panes::Search>,
     /// The threads pane beside an integration chat, while open.
     threads: Option<integrations::panes::Threads>,
     /// The `@` or `#` being typed in an integration chat, and what it could be.
@@ -562,6 +564,7 @@ impl Session {
             picks: None,
             pick_query: String::new(),
             threads: None,
+            search: None,
             int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
@@ -1248,6 +1251,13 @@ enum Message {
     /// and first message, create it.
     ThreadsOpen,
     ThreadsClose,
+    /// The search pane: open, close, what's typed, search all the
+    /// section's chats or not, and run it.
+    SearchOpen,
+    SearchClose,
+    SearchQuery(String),
+    SearchEverywhere(bool),
+    SearchRun,
     /// An integration's friends view: open it, pick a tab, type a name to
     /// add, and act on someone.
     IntFriendsOpen(Network),
@@ -2265,6 +2275,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Some(chat) = session.web_chat.clone()
             {
                 state.integrations.send(chat.network, aflos_integration::Cmd::Threads { chat: chat.id.clone() });
+                session.search = None;
                 session.threads = Some(integrations::panes::Threads { network: chat.network, chat: chat.id, parent: chat.name, ..Default::default() });
             }
             Task::none()
@@ -2304,6 +2315,49 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 if act == aflos_integration::FriendAct::Add {
                     f.add.clear();
                 }
+            }
+            Task::none()
+        }
+        Message::SearchOpen => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                session.threads = None;
+                session.search = Some(integrations::panes::Search { network: chat.network, chat: chat.id, ..Default::default() });
+                return iced::widget::operation::focus(iced::widget::Id::new(integrations::panes::SEARCH_INPUT));
+            }
+            Task::none()
+        }
+        Message::SearchClose => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.search = None;
+            }
+            Task::none()
+        }
+        Message::SearchQuery(query) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(s) = &mut session.search
+            {
+                s.query = query;
+            }
+            Task::none()
+        }
+        Message::SearchEverywhere(on) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(s) = &mut session.search
+            {
+                s.everywhere = on;
+            }
+            Task::none()
+        }
+        Message::SearchRun => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(s) = &mut session.search
+                && !s.query.trim().is_empty()
+            {
+                let run = aflos_integration::Cmd::FindMessages { chat: s.chat.clone(), query: s.query.trim().to_string(), everywhere: s.everywhere };
+                state.integrations.send(s.network, run);
+                (s.busy, s.asked) = (true, s.query.trim().to_string());
             }
             Task::none()
         }
@@ -4576,7 +4630,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             ]
             .spacing(l.gaps_out)
             .height(Length::Fill);
-            if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
+            if let Some(search) = session.search.as_ref().filter(|_| wide) {
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::search(search, p, l), 300.0, p, l, x));
+            } else if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
                 panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), 260.0, p, l, x));
             } else if session.show_members && session.selected_room.is_some() && wide {
                 let members = member_pane(session, p, x.show_network_tags);

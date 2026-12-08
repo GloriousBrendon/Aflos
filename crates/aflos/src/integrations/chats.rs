@@ -319,6 +319,14 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // A search's answer, while it's the one asked.
+        Event::Found { query, hits, total, .. } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(s) = session.search.as_mut().filter(|s| s.network == network && s.asked == *query)
+            {
+                (s.hits, s.total, s.busy) = (hits.clone(), *total, false);
+            }
+        }
         // Its friends view, and their pictures.
         Event::Friends { friends } => {
             if let Screen::LoggedIn(session) = &mut state.screen {
