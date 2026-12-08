@@ -116,6 +116,7 @@ fn every_cmd() -> Vec<Cmd> {
             input: Some(s("USB mic")),
             output: None,
         },
+        Cmd::PersonVolume { who: s("u1"), percent: 50, stream: true },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -596,9 +597,10 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Watch { .. } => 33,
         Cmd::AudioDevices { .. } => 34,
         Cmd::Setting { .. } => 35,
+        Cmd::PersonVolume { .. } => 36,
     }
 }
-const CMD_VARIANTS: usize = 36;
+const CMD_VARIANTS: usize = 37;
 
 fn event_variant(e: &Event) -> usize {
     match e {
