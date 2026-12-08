@@ -233,6 +233,12 @@ pub enum Cmd {
     Emojis {
         chat: String,
     },
+    /// What `query` (an `@name` or `#channel` being typed) could be,
+    /// answered with [`Event::Suggestions`].
+    Suggest {
+        chat: String,
+        query: String,
+    },
     /// Sends a sticker (an [`Event::Emojis`] sticker's `id`) to a chat.
     SendSticker {
         chat: String,
@@ -407,6 +413,13 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::Suggest`], best first.
+    Suggestions {
+        chat: String,
+        query: String,
+        #[serde(default)]
+        items: Vec<Suggestion>,
+    },
     /// The answer to [`Cmd::Emojis`]: what the picker shows beyond Unicode.
     Emojis {
         chat: String,
@@ -423,6 +436,18 @@ pub enum Event {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// One way to finish an `@` or `#` being typed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    /// What replaces the query in the text (the integration reads it back
+    /// when it's sent, like `@ann`).
+    pub insert: String,
+    pub label: String,
+    /// A second, quieter line (a username, a category).
+    #[serde(default)]
+    pub detail: String,
 }
 
 /// A custom emoji or sticker in the picker.
@@ -561,6 +586,7 @@ pub enum Action {
     /// Loading older messages as the person scrolls up ([`Cmd::Older`]).
     Older,
     Emojis,
+    Suggest,
 }
 
 /// What its calls can do.

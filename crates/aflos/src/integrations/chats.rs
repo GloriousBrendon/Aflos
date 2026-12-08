@@ -319,6 +319,14 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // What the `@` or `#` being typed could be, while it still is.
+        Event::Suggestions { query, items, .. } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && session.suggest_query == *query
+            {
+                session.suggestions = items.clone();
+            }
+        }
         // The picker's custom emoji and stickers, for the chat that's open.
         Event::Emojis { chat, emoji, stickers } => {
             if let Screen::LoggedIn(session) = &mut state.screen
