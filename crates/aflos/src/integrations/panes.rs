@@ -235,6 +235,112 @@ pub(crate) fn archived<'a>(
     rows
 }
 
+/// A "Friends" row for each integration with a friends view.
+pub(crate) fn friends_rows<'a>(
+    session: &'a Session,
+    state: &'a App,
+    shows: impl Fn(Network) -> bool,
+    p: &theme::Palette,
+    l: &theme::Layout,
+) -> Vec<Element<'a, Message>> {
+    let mut rows = Vec::new();
+    for (_, live, network) in state.integrations.ready() {
+        let has = live.hello.as_ref().is_some_and(|h| h.supports.actions.contains(&Action::Friends));
+        if live.state == Some(State::Online) && has && shows(network) {
+            let line = row![ui::icon(ui::Icon::Users, 16.0, p.text()), ui::sans(format!("{} friends", network.spec().name), 14.0, Weight::Normal, p.text())]
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
+            let open = session.int_friends.as_ref().is_some_and(|f| f.network == network);
+            rows.push(ui::row_button(line, Message::IntFriendsOpen(network), open, p, l).into());
+        }
+    }
+    rows
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FriendTab {
+    #[default]
+    Online,
+    All,
+    Pending,
+    Blocked,
+}
+
+/// An integration's friends view (its own friends, never Aflos's).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Friends {
+    pub network: Network,
+    pub tab: FriendTab,
+    /// A name being typed to add.
+    pub add: String,
+}
+
+pub(crate) fn friends<'a>(f: &'a Friends, session: &'a Session, state: &'a App, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    use aflos_integration::{FriendAct, FriendKind};
+    let network = f.network;
+    let all: &[aflos_integration::Friend] = state.integrations.by_network(network).map(|(_, live)| live.friends.as_slice()).unwrap_or_default();
+    let pending = all.iter().filter(|x| matches!(x.kind, FriendKind::Incoming | FriendKind::Outgoing)).count();
+    let mut tabs = row![ui::sans(format!("{} friends", network.spec().name), 15.0, Weight::Semibold, p.text_bright())].spacing(6).align_y(iced::Alignment::Center);
+    for (tab, label) in [(FriendTab::Online, "Online".to_string()), (FriendTab::All, "All".to_string()), (FriendTab::Pending, format!("Pending ({pending})")), (FriendTab::Blocked, "Blocked".to_string())] {
+        let color = if f.tab == tab { p.text_bright() } else { p.text_muted() };
+        tabs = tabs.push(iced::widget::button(iced::widget::text(label).size(13).color(color)).on_press(Message::IntFriendsTab(tab)).padding([4, 10]).style(crate::flat_button_style(p)));
+    }
+    let add = row![
+        text_input("Add a friend by their username", &f.add).on_input(Message::IntFriendName).on_submit(Message::IntFriendAct(f.add.clone(), FriendAct::Add)).size(13).padding([6, 10]),
+        ui::primary_button(ui::sans("Send request", 13.0, Weight::Semibold, p.accent_text()), (!f.add.trim().is_empty()).then(|| Message::IntFriendAct(f.add.clone(), FriendAct::Add)), p, l),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    let shown = all.iter().filter(|x| match f.tab {
+        FriendTab::Online => x.kind == FriendKind::Friend && x.status.as_deref().is_some_and(|s| s != "offline"),
+        FriendTab::All => x.kind == FriendKind::Friend,
+        FriendTab::Pending => matches!(x.kind, FriendKind::Incoming | FriendKind::Outgoing),
+        FriendTab::Blocked => x.kind == FriendKind::Blocked,
+    });
+    let small = |label: &'static str, color: iced::Color, press: Message| -> Element<'a, Message> {
+        iced::widget::button(iced::widget::text(label).size(12).color(color)).on_press(press).padding([4, 10]).style(crate::flat_button_style(p)).into()
+    };
+    let mut list = column![].spacing(2);
+    for x in shown {
+        let url = x.avatar.as_deref().map(|k| chats::url(network, FetchForm::Original, k));
+        let state_line = match x.kind {
+            FriendKind::Incoming => "wants to be friends".to_string(),
+            FriendKind::Outgoing => "request sent".to_string(),
+            FriendKind::Blocked => "blocked".to_string(),
+            FriendKind::Friend => x.status.clone().unwrap_or_else(|| "offline".to_string()),
+        };
+        let mut line = row![
+            ui::avatar(&x.name, crate::web_picture(session, url.as_deref()), 32.0, p.network(network.spec()), p, None),
+            column![ui::sans(x.name.clone(), 14.0, Weight::Semibold, p.text_bright()), ui::mono(format!("{} · {state_line}", x.username), 11.0, p.text_muted())].width(Length::Fill),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        let id = x.id.clone();
+        match x.kind {
+            FriendKind::Friend => {
+                line = line
+                    .push(small("Message", p.text(), Message::NewChatStartWith(network, id.clone())))
+                    .push(small("Remove", p.text_muted(), Message::IntFriendAct(id.clone(), FriendAct::Remove)))
+                    .push(small("Block", p.danger(), Message::IntFriendAct(id, FriendAct::Block)));
+            }
+            FriendKind::Incoming => {
+                line = line.push(small("Accept", p.success(), Message::IntFriendAct(id.clone(), FriendAct::Accept))).push(small("Ignore", p.text_muted(), Message::IntFriendAct(id, FriendAct::Remove)));
+            }
+            FriendKind::Outgoing => line = line.push(small("Cancel", p.text_muted(), Message::IntFriendAct(id, FriendAct::Remove))),
+            FriendKind::Blocked => line = line.push(small("Unblock", p.text(), Message::IntFriendAct(id, FriendAct::Remove))),
+        }
+        let who = crate::people::Person::Integration { network, id: x.id.clone(), name: x.name.clone() };
+        list = list.push(crate::people::on_right(iced::widget::container(line).padding([6, 8]), who));
+    }
+    column![
+        iced::widget::container(tabs).padding([10, 16]),
+        ui::hline(p),
+        iced::widget::container(add).padding([10, 16]),
+        scrollable(list.padding([4, 8])).height(Length::Fill),
+    ]
+    .into()
+}
+
 /// The open chat's Archive and Delete, when its integration takes them.
 pub(crate) fn chat_actions<'a>(
     session: &Session,
