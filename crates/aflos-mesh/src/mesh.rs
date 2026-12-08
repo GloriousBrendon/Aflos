@@ -1031,9 +1031,11 @@ impl Node {
         self.call("callCamera", &[if on { "on" } else { "off" }, camera]);
     }
 
-    /// Shares a screen or window at `fps` (15 or 30); `None` stops.
-    pub fn call_screen(&self, source: Option<&str>, fps: u32) {
-        self.call("callScreen", &[source.unwrap_or(""), &fps.to_string()]);
+    /// Shares a screen or window at `fps` (15 or 30), with the sound
+    /// playing with it if `sound`; `None` stops.
+    pub fn call_screen(&self, source: Option<&str>, fps: u32, sound: bool) {
+        let sound = if sound { "sound" } else { "" };
+        self.call("callScreen", &[source.unwrap_or(""), &fps.to_string(), sound]);
     }
 
     /// Watches someone's `camera` or `screen`, or stops.

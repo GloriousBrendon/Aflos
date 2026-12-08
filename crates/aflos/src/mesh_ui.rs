@@ -125,6 +125,8 @@ pub(crate) struct Mesh {
     /// the frame rate a screen share goes at (15, or 30).
     pub share: Option<Vec<crate::ShareChoice>>,
     pub share_fps: u32,
+    /// A screen share goes without its sound (it goes with it by default).
+    pub share_quiet: bool,
     /// Who's in each voice channel: by Space and channel ID.
     pub voice: HashMap<(String, String), Vec<String>>,
     /// Push-to-talk is on (config.toml), and whether its key is held.
