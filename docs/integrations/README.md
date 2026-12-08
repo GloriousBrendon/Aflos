@@ -99,6 +99,7 @@ each.
 | Sign-in | `sign_in`: `form`, `code`, `qr`, `web` | `sign_in` (form values), `sign_in_code`, `sign_out` | `sign_in` with a `step`: `form`, `code`, `qr`, `web`, `failed` |
 | Chat list | (always, once online) | | `chats`: every chat in `sections`, sent whole on any change |
 | Messages | | `open` | `messages`: the open chat's latest, oldest first |
+| Aflos in the background | | `away` (`on`: true or false), on every change | nothing: hold read marks and show offline while away, if your network has them. Aflos ignores the answer |
 | Sending | `actions`: `send`, `reply` | `send` | the new message in `messages` |
 | Reactions, edits, deleting, forwarding | `react`, `edit`, `delete`, `delete_for_everyone`, `forward` | the matching command | the changed `messages` |
 | Files | `send_files` (and the `files` permission) | `send_file`, `fetch` | `fetched` with the file's path in `files_dir` |

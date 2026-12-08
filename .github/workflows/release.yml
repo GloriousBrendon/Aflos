@@ -5,16 +5,20 @@
 # them as the run's "release" artifact, and publishes nothing. mesh-node comes
 # from the public Mesh-Node repo, at the tag matching Aflos's version (v0.4.1
 # for Aflos 0.4.1): tag Mesh-Node first. No local checkout is involved.
+# A dry run of a version Mesh-Node hasn't tagged yet builds Mesh-Node's main.
 #
-# Every file is also published under Mesh's old name (Mesh-Setup-*.exe,
-# mesh-*-linux-x86_64.tar.gz): Mesh 0.3.1's updater only looks for those.
-# Drop the copies once nobody runs Mesh 0.3.1 any more.
+# The dependencies' builds are cached (Swatinem/rust-cache). A run can only
+# read the cache of its own ref or of main, never another tag's, so only
+# main's runs save it and tags read it. The scheduled dry run on main keeps
+# it there: GitHub drops a cache nobody has read for 7 days.
 name: release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1,4"
 
 permissions:
   contents: read
@@ -28,13 +32,26 @@ jobs:
         with: { path: Aflos }
       - id: ver
         shell: bash
-        run: echo "v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)
+          node=v$v
+          if [[ $GITHUB_REF != refs/tags/* ]] && ! git ls-remote --exit-code --tags https://github.com/GloriousBrendon/Mesh-Node "refs/tags/v$v" > /dev/null; then
+            node=main
+          fi
+          echo "node=$node" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: GloriousBrendon/Mesh-Node
-          ref: v${{ steps.ver.outputs.v }}
+          ref: ${{ steps.ver.outputs.node }}
           path: Mesh-Node
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          workspaces: |
+            Aflos -> target
+            Mesh-Node -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: choco install innosetup -y --no-progress
       # build.ps1 is the same script as on your PC (SPEC-packaging P1).
       - run: Aflos\installer\build.ps1
@@ -49,17 +66,11 @@ jobs:
           cargo build --release --target x86_64-pc-windows-msvc -p aflos-integration --features host --bin aflos-integration-test
           if ($LASTEXITCODE) { throw "harness build failed" }
           Copy-Item target/x86_64-pc-windows-msvc/release/aflos-integration-test.exe dist/aflos-integration-test-windows-x86_64.exe
-      - name: Copy under Mesh's old name, for Mesh 0.3.1's updater
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem Aflos/dist/Aflos-Setup-*.exe | Select-Object -Last 1
-          Copy-Item $setup.FullName (Join-Path $setup.DirectoryName ($setup.Name -replace '^Aflos-', 'Mesh-'))
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             Aflos/dist/Aflos-Setup-*.exe
-            Aflos/dist/Mesh-Setup-*.exe
             Aflos/dist/aflos-integration-test-windows-x86_64.exe
 
   linux:
@@ -72,13 +83,26 @@ jobs:
         with: { path: Aflos }
       - id: ver
         shell: bash
-        run: echo "v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(grep -m1 '^version' Aflos/crates/aflos/Cargo.toml | cut -d'"' -f2)
+          node=v$v
+          if [[ $GITHUB_REF != refs/tags/* ]] && ! git ls-remote --exit-code --tags https://github.com/GloriousBrendon/Mesh-Node "refs/tags/v$v" > /dev/null; then
+            node=main
+          fi
+          echo "node=$node" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: GloriousBrendon/Mesh-Node
-          ref: v${{ steps.ver.outputs.v }}
+          ref: ${{ steps.ver.outputs.node }}
           path: Mesh-Node
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          workspaces: |
+            Aflos -> target
+            Mesh-Node -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >
           sudo apt-get update && sudo apt-get install -y libasound2-dev
           libopus-dev libpipewire-0.3-dev libspa-0.2-dev clang pkg-config cmake
@@ -98,10 +122,6 @@ jobs:
              $d/
           cp -r Aflos/crates/aflos/assets/hicolor $d/
           tar czf $d.tar.gz $d
-          # Mesh 0.3.1's updater runs <file name>/install-linux.sh: same files, old names.
-          old=mesh-$v-linux-x86_64
-          cp -r $d $old
-          tar czf $old.tar.gz $old
           cp Aflos/target/release/aflos-integration-test aflos-integration-test-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
@@ -127,13 +147,12 @@ jobs:
         with: { merge-multiple: true }
       - name: Check the files and write SHA256SUMS
         run: |
-          for pattern in 'Aflos-Setup-*.exe' 'aflos-*-linux-x86_64.tar.gz' 'Mesh-Setup-*.exe' 'mesh-*-linux-x86_64.tar.gz' 'aflos-integration-test-*'; do
+          for pattern in 'Aflos-Setup-*.exe' 'aflos-*-linux-x86_64.tar.gz' 'aflos-integration-test-*'; do
             n=$(compgen -G "$pattern" | wc -l)
             want=1; [ "$pattern" = 'aflos-integration-test-*' ] && want=2
             [ "$n" -eq "$want" ] || { echo "::error::expected one $pattern, found $n"; ls -l; exit 1; }
           done
-          cmp Aflos-Setup-*.exe Mesh-Setup-*.exe
-          sha256sum Aflos-Setup-*.exe aflos-*.tar.gz Mesh-Setup-*.exe mesh-*.tar.gz aflos-integration-test-* > SHA256SUMS
+          sha256sum Aflos-Setup-*.exe aflos-*.tar.gz aflos-integration-test-* > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -168,9 +187,6 @@ jobs:
           It installs into `~/.local/bin` with a menu entry, no root needed.
           It needs opus, ALSA and PipeWire, which desktop distros have.
 
-          The `Mesh-Setup-*.exe` and `mesh-*.tar.gz` files are the same Aflos under
-          Mesh's old name, so Mesh 0.3.1 can update itself. New installs: take the Aflos ones.
-
           `aflos-integration-test-*` checks an integration you're building; see
           docs/integrations in the repository.
 
@@ -178,4 +194,4 @@ jobs:
           EOF
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --prerelease \
             --title "Aflos $GITHUB_REF_NAME" --notes-file notes.md \
-            Aflos-Setup-*.exe aflos-*.tar.gz Mesh-Setup-*.exe mesh-*.tar.gz aflos-integration-test-* SHA256SUMS
+            Aflos-Setup-*.exe aflos-*.tar.gz aflos-integration-test-* SHA256SUMS

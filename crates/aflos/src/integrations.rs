@@ -8,7 +8,7 @@ use aflos_integration::host::{self, Report, Spec};
 use aflos_integration::{Chats, Cmd, Event, Hello, HelloBack, PROTOCOL, SignIn, State};
 use iced::widget::{column, container, text, tooltip};
 use iced::{Element, Subscription, Task};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 /// One integration to run. For now they're listed in config.toml
@@ -59,6 +59,26 @@ pub(crate) struct Live {
     pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
     /// What it may use (spec T3): what its consent card listed.
     pub granted: Vec<aflos_integration::Permission>,
+    /// The `away` commands sent it, whose answers aren't shown.
+    pub away_sent: HashSet<u64>,
+}
+
+/// Tells it Aflos left the front (`on`) or came back. Only a hint, so its
+/// answer isn't shown: one that doesn't know `away` answers that it can't.
+pub(crate) fn send_away(live: &mut Live, on: bool) {
+    let Some(handle) = &live.handle else { return };
+    // ponytail: ids whose answer never came pile up; cleared now and then.
+    if live.away_sent.len() > 64 {
+        live.away_sent.clear();
+    }
+    live.away_sent.insert(handle.send(Cmd::Away { on }));
+}
+
+impl Live {
+    /// Whether `event` answers an `away` hint (taken off the list if so).
+    pub fn away_answer(&mut self, event: &Event) -> bool {
+        matches!(event, Event::Reply { id, .. } if self.away_sent.remove(id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -275,7 +295,15 @@ pub(crate) fn update(state: &mut App, id: String, update: Update) -> Task<Messag
         _ => Task::none(),
     };
     let new_chats = matches!(update, Update::Report(Report::Event(Event::Chats(_))));
+    let ready = matches!(update, Update::Report(Report::Ready(_)));
     state.integrations.apply(id.clone(), update);
+    // Started while Aflos is in the background: it holds read marks too.
+    if ready
+        && !state.window_focused
+        && let Some(live) = state.integrations.live.get_mut(&id)
+    {
+        send_away(live, true);
+    }
     sync_session(state);
     if new_chats && let Some(network) = network {
         load_pictures(state, network);

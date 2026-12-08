@@ -625,3 +625,15 @@ fn a_start_after_trouble_pauses_and_asks() {
     });
     assert!(all.crashed.is_none() && all.paused.is_empty());
 }
+
+#[test]
+fn answers_to_away_hints_are_not_shown() {
+    // An integration that doesn't know `away` answers that it can't: that
+    // mustn't reach the status line on every change of focus.
+    let mut live = Live::default();
+    live.away_sent.insert(7);
+    let reply = |id| Event::Reply { id, ok: false, error: Some("Echo doesn't do that.".into()) };
+    assert!(live.away_answer(&reply(7)));
+    assert!(!live.away_answer(&reply(7)), "answered once");
+    assert!(!live.away_answer(&reply(8)), "other commands' answers still show");
+}
