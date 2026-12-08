@@ -230,8 +230,14 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                     .as_ref()
                     .is_some_and(|c| c.network == network && c.id == *chat)
             {
-                (session.mesh_mine, session.web_marks) = marks(messages);
-                session.timeline = timeline(network, messages);
+                let h = &mut session.int_history;
+                if h.chat.as_ref() != Some(&(network, chat.clone())) {
+                    *h = History { chat: Some((network, chat.clone())), more: true, ..History::default() };
+                }
+                h.latest = messages.clone();
+                let all = h.all();
+                (session.mesh_mine, session.web_marks) = marks(&all);
+                session.timeline = timeline(network, &all);
                 let clients = Clients {
                     mesh: state.mesh.node.as_ref(),
                     spaces: &state.mesh.spaces,
@@ -262,6 +268,24 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
             }
         }
         Event::Fetched { key, form, result } => return fetched(state, network, key, *form, result),
+        // An older page: before what's shown.
+        Event::Older { chat, messages, more } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && session.int_history.chat.as_ref() == Some(&(network, chat.clone()))
+            {
+                let h = &mut session.int_history;
+                let known: std::collections::HashSet<String> = h.older.iter().chain(&h.latest).map(|m| m.id.clone()).collect();
+                let mut page: Vec<_> = messages.iter().filter(|m| !known.contains(&m.id)).cloned().collect();
+                h.more = *more && !page.is_empty();
+                page.append(&mut h.older);
+                h.older = page;
+                let all = h.all();
+                (session.mesh_mine, session.web_marks) = marks(&all);
+                session.timeline = timeline(network, &all);
+                let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
+                load_web_media(session, &clients);
+            }
+        }
         // A profile card: kept, and its pictures asked for.
         Event::Profile(profile) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
@@ -690,4 +714,43 @@ mod tests {
         assert_eq!(marks.get("b").map(String::as_str), Some("edited"));
         assert!(!marks.contains_key("c") && !marks.contains_key("d"));
     }
+}
+
+/// An open integration chat's older pages (P3), loaded as the person
+/// scrolls up; gone when another chat opens.
+#[derive(Debug, Default)]
+pub(crate) struct History {
+    pub chat: Option<(Network, String)>,
+    /// Older pages, oldest first, then the latest it sent.
+    pub older: Vec<aflos_integration::Message>,
+    pub latest: Vec<aflos_integration::Message>,
+    /// The message the last page was asked for before.
+    pub asked: Option<String>,
+    pub more: bool,
+}
+
+impl History {
+    /// Everything to show, oldest first, each once.
+    fn all(&self) -> Vec<aflos_integration::Message> {
+        let newest: std::collections::HashSet<&str> = self.latest.iter().map(|m| m.id.as_str()).collect();
+        let first = self.latest.first().map_or(u64::MAX, |m| m.at_ms);
+        let mut all: Vec<_> = self.older.iter().filter(|m| !newest.contains(m.id.as_str()) && m.at_ms <= first).cloned().collect();
+        all.extend(self.latest.iter().cloned());
+        all
+    }
+}
+
+/// Near the top of an integration chat: asks for the page before the
+/// oldest message shown, once each.
+pub(crate) fn older(state: &mut App) {
+    let Screen::LoggedIn(session) = &mut state.screen else { return };
+    let h = &mut session.int_history;
+    let Some((network, chat)) = h.chat.clone() else { return };
+    let can = state.integrations.by_network(network).and_then(|(_, l)| l.hello.as_ref()).is_some_and(|x| x.supports.actions.contains(&aflos_integration::Action::Older));
+    let Some(oldest) = h.older.first().or(h.latest.first()).map(|m| m.id.clone()) else { return };
+    if !can || !h.more || h.asked.as_ref() == Some(&oldest) {
+        return;
+    }
+    h.asked = Some(oldest.clone());
+    state.integrations.send(network, aflos_integration::Cmd::Older { chat, before: oldest });
 }
