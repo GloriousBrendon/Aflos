@@ -364,10 +364,17 @@ pub(crate) fn chat_actions<'a>(
             .style(crate::flat_button_style(p))
             .into()
     };
+    // An integration's chat is closed (one person) or left (a group), not
+    // deleted: it's still there for the others, and on their side.
+    let kind = super::chat(state, network, &channel.id).map_or(if channel.dm { ChatKind::Direct } else { ChatKind::Group }, |c| c.kind);
+    let (word, ask) = match kind {
+        ChatKind::Direct => ("Close", "close this chat?"),
+        ChatKind::Group | ChatKind::Channel => ("Leave", "leave this chat?"),
+    };
     if session.confirm_delete.as_deref() == Some(channel.id.as_str()) {
         return vec![
-            ui::mono("delete this chat?", 11.0, p.danger()).into(),
-            flat("Delete", p.danger(), Message::ChatDeleteConfirm),
+            ui::mono(ask, 11.0, p.danger()).into(),
+            flat(word, p.danger(), Message::ChatDeleteConfirm),
             flat("Cancel", p.text(), Message::ChatDeleteCancel),
         ];
     }
@@ -390,9 +397,10 @@ pub(crate) fn chat_actions<'a>(
     if can(Action::Threads) {
         actions.push(flat("Threads", p.text(), Message::ThreadsOpen));
     }
-    if can(Action::DeleteChat) {
+    // A section's channel isn't ours to leave alone.
+    if can(Action::DeleteChat) && kind != ChatKind::Channel {
         actions.push(flat(
-            "Delete",
+            word,
             p.text_muted(),
             Message::ChatDeleteAsk(channel.id.clone()),
         ));

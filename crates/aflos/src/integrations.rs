@@ -126,6 +126,9 @@ pub(crate) struct Integrations {
     /// People's volumes for us, and whether they're muted for us, by
     /// [`volume_key`]: kept in config.toml, sent to each after its hello.
     pub volumes: BTreeMap<String, (u32, bool)>,
+    /// The microphone and speakers chosen in Aflos (`None`: the system's),
+    /// sent to each after its hello and whenever they change.
+    pub devices: (Option<String>, Option<String>),
 }
 
 /// Where someone's volume is kept: the integration's id, their id there,
@@ -203,6 +206,14 @@ impl Integrations {
 
     pub fn live_mut(&mut self, network: Network) -> Option<&mut Live> {
         self.live.values_mut().find(|l| l.network == Some(network))
+    }
+
+    /// New devices chosen: kept, and sent to every running integration.
+    pub fn set_devices(&mut self, input: Option<String>, output: Option<String>) {
+        self.devices = (input, output);
+        for handle in self.live.values().filter_map(|l| l.handle.as_ref()) {
+            handle.send(Cmd::AudioDevices { input: self.devices.0.clone(), output: self.devices.1.clone() });
+        }
     }
 
     pub fn send(&self, network: Network, cmd: Cmd) -> Option<u64> {
@@ -406,7 +417,10 @@ impl Integrations {
                     back.tile.icon_svg.clone().into_bytes(),
                 ));
                 live.trouble = None;
-                // Everyone's volume for us, before any call.
+                // The devices chosen in Aflos, and everyone's volume for us, before any call.
+                if let Some(handle) = &live.handle {
+                    handle.send(Cmd::AudioDevices { input: self.devices.0.clone(), output: self.devices.1.clone() });
+                }
                 if let (Some(handle), true) = (&live.handle, back.supports.actions.contains(&aflos_integration::Action::PersonVolume)) {
                     let prefix = format!("{id}/");
                     for (key, (percent, muted)) in self.volumes.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)) {

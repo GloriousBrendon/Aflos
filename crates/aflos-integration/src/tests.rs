@@ -136,6 +136,7 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Commands { chat: s("c1") },
         Cmd::RunCommand { chat: s("c1"), command: s("99"), options: vec![(s("sides"), s("6"))] },
         Cmd::SubmitForm { form: s("f1"), values: vec![(s("why"), s("because"))] },
+        Cmd::Unreact { message: s("m1"), emoji: s(":wave:") },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -651,9 +652,10 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Commands { .. } => 53,
         Cmd::RunCommand { .. } => 54,
         Cmd::SubmitForm { .. } => 55,
+        Cmd::Unreact { .. } => 56,
     }
 }
-const CMD_VARIANTS: usize = 56;
+const CMD_VARIANTS: usize = 57;
 
 fn event_variant(e: &Event) -> usize {
     match e {
