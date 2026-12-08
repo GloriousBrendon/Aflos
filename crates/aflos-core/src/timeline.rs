@@ -39,6 +39,9 @@ pub struct TimelineMessage {
     pub reply_to: Option<Quote>,
     /// Forwarded from another chat (WhatsApp).
     pub forwarded: bool,
+    /// The sender's own id on their network (an integration's, an Aflos
+    /// ID): a name opens their card and menu.
+    pub sender_id: Option<String>,
 }
 
 /// A quoted message, shown above a reply.
@@ -216,6 +219,7 @@ pub(crate) async fn build(room: &Room, chunk: Vec<TimelineEvent>, me: Option<&Us
             reactions: Vec::new(),
             timestamp_ms: event.origin_server_ts().0.into(),
             web_id: None,
+            sender_id: None,
             reply_to: None,
             forwarded: false,
         });

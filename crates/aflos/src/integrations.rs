@@ -55,6 +55,8 @@ pub(crate) struct Live {
     pub dismissed: Vec<String>,
     /// The share picker: `Some(empty)` while its screens are asked for.
     pub sources: Option<Vec<crate::ShareChoice>>,
+    /// The last profile card it sent.
+    pub profile: Option<aflos_integration::Profile>,
     /// Sections' member lists, once asked for.
     pub members: HashMap<String, Vec<aflos_integration::MemberRow>>,
     /// What it may use (spec T3): what its consent card listed.

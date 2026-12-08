@@ -221,6 +221,18 @@ pub enum Cmd {
         stream: String,
         on: bool,
     },
+    /// Someone's profile, as [`Event::Profile`]; `section` is where it was
+    /// opened from (a server, for its roles).
+    Profile {
+        who: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<String>,
+    },
+    /// Our private note on someone.
+    Note {
+        who: String,
+        note: String,
+    },
     /// How loud someone is for us, in percent (100 as sent, 0 muted, up
     /// to 200): their voice, or with `stream` their stream's sound. Aflos
     /// sends each one after hello and whenever it changes.
@@ -377,6 +389,52 @@ pub enum Event {
     Show {
         chat: String,
     },
+    /// The answer to [`Cmd::Profile`].
+    Profile(Profile),
+}
+
+/// Someone's profile card.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    pub who: String,
+    pub name: String,
+    /// Their handle, as shown under the name.
+    #[serde(default)]
+    pub username: String,
+    /// [`Cmd::Fetch`] keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    /// `#rrggbb`: the banner's colour when there's no picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub bio: String,
+    #[serde(default)]
+    pub pronouns: String,
+    /// Their roles in the section it was opened from.
+    #[serde(default)]
+    pub roles: Vec<Role>,
+    /// Badges, by name.
+    #[serde(default)]
+    pub badges: Vec<String>,
+    /// Friends and sections (servers) we share, by name.
+    #[serde(default)]
+    pub mutual_friends: Vec<String>,
+    #[serde(default)]
+    pub mutual_sections: Vec<String>,
+    /// Our private note on them; `None` if the network has no notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Role {
+    pub name: String,
+    /// `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// What [`Event::Hello`] tells Aflos.
@@ -446,6 +504,8 @@ pub enum Action {
     Members,
     /// Someone's volume and local mute in calls ([`Cmd::PersonVolume`]).
     PersonVolume,
+    /// Profile cards ([`Cmd::Profile`], and [`Cmd::Note`] when it has notes).
+    Profile,
 }
 
 /// What its calls can do.
