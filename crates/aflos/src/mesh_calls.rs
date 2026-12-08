@@ -290,7 +290,10 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
     }
     // A DM call shows the friend's face (SPEC-profile); a voice channel the phone.
     let lead: Element<'_, Message> = match voice {
-        None => crate::profile_ui::face(state, &call.with, &title, 24.0),
+        None => crate::people::on_right(
+            crate::profile_ui::face(state, &call.with, &title, 24.0),
+            crate::people::Person::Mesh(call.with.clone()),
+        ),
         Some(_) => ui::icon(ui::Icon::Phone, 17.0, p.accent()),
     };
     let bar = container(
@@ -320,7 +323,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
 }
 
 /// `id`'s volume for us, 0 to 200%, kept per ID (SPEC-audio A6).
-fn volume_slider<'a>(mesh: &mesh_ui::Mesh, id: &str, width: f32) -> Element<'a, Message> {
+pub(crate) fn volume_slider<'a>(mesh: &mesh_ui::Mesh, id: &str, width: f32) -> Element<'a, Message> {
     let id = id.to_owned();
     let at = mesh.person_volumes.get(&id).copied().unwrap_or(100);
     iced::widget::slider(0.0..=200.0, at as f32, move |v| {
@@ -384,14 +387,11 @@ pub(crate) fn voice_row<'a>(
         if here && mesh.my_id().as_deref() != Some(id.as_str()) {
             who = who.push(volume_slider(mesh, id, 90.0));
         }
-        col = col.push(
-            who.spacing(6)
-                .align_y(iced::Alignment::Center)
-                .padding(iced::Padding {
-                    left: 32.0,
-                    ..iced::Padding::ZERO
-                }),
-        );
+        let who = who.spacing(6).align_y(iced::Alignment::Center).padding(iced::Padding {
+            left: 32.0,
+            ..iced::Padding::ZERO
+        });
+        col = col.push(crate::people::on_right(who, crate::people::Person::Mesh(id.clone())));
     }
     col.into()
 }

@@ -796,7 +796,8 @@ fn members<'a>(
             };
             row = row.push(ui::swatch(dot, 8.0, 8.0, 4.0));
         }
-        list = list.push(container(row).padding([3, 8]));
+        let who = crate::people::Person::Mesh(m.id.clone());
+        list = list.push(crate::people::on_right(container(row).padding([3, 8]), who));
     }
     list.into()
 }

@@ -13,6 +13,7 @@ mod mesh_dm;
 mod mesh_spaces;
 mod mesh_ui;
 mod migrate;
+mod people;
 mod profile_ui;
 mod rain;
 mod sounds;
@@ -369,6 +370,8 @@ struct Session {
     join_server: Option<JoinServer>,
     /// The "+" menu is open.
     create_menu: bool,
+    /// Whose person menu is open.
+    person_menu: Option<people::Person>,
     /// Avatar thumbnails by media key; `None` while loading.
     avatars: HashMap<String, Option<iced::widget::image::Handle>>,
 }
@@ -529,6 +532,7 @@ impl Session {
             add_friend: None,
             join_server: None,
             create_menu: false,
+            person_menu: None,
             avatars: HashMap::new(),
         }
     }
@@ -1221,6 +1225,8 @@ enum Message {
     MeshSpace(mesh_spaces::Msg),
     MeshCall(mesh_calls::Msg),
     Profile(profile_ui::Msg),
+    /// The person menu (right-click someone).
+    People(people::Msg),
     Fx(fx_ui::Msg),
     /// The Hide my IP switch (SPEC-connection-privacy P6).
     MeshHideIp(bool),
@@ -2453,6 +2459,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             state.update = Updating::Failed(err);
             Task::none()
         }
+        Message::People(msg) => people::update(state, msg),
         Message::OpenCreate => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.create_menu = true;
@@ -2869,6 +2876,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             if let Screen::LoggedIn(session) = &mut state.screen {
                 if mesh_spaces::close_form(&mut state.mesh) || mesh_ui::close_dialog(&mut state.mesh) {
+                } else if session.person_menu.is_some() {
+                    session.person_menu = None;
                 } else if session.lightbox.is_some() {
                     session.lightbox = None;
                 } else if session.new_chat.is_some() {
@@ -4332,7 +4341,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
-        if let Some((shown, full)) = &session.lightbox {
+        if let Some(who) = &session.person_menu {
+            stack![shell, people::view(state, who, p, l)].into()
+        } else if let Some((shown, full)) = &session.lightbox {
             stack![shell, lightbox_view(session, shown, full.as_deref(), p)].into()
         } else if let Some(dialog) = &session.add_friend {
             stack![shell, add_friend_view(session, dialog, p, l)].into()

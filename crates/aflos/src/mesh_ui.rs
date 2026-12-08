@@ -1783,7 +1783,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
             detail = format!("{detail} · {}", seen_line(f.seen));
         }
         let call = state.mesh.call.is_none().then(|| Message::MeshCall(crate::mesh_calls::Msg::Start(f.id.clone())));
-        col = col.push(row![
+        col = col.push(crate::people::on_right(row![
             crate::profile_ui::face(state, &f.id, &friend_name(f), 36.0),
             line(friend_name(f), detail),
             row![
@@ -1809,7 +1809,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
             .wrap(),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center));
+        .align_y(iced::Alignment::Center), crate::people::Person::Mesh(f.id.clone())));
         if let Some((_, pong)) = s.contact_pong.as_ref().filter(|(id, _)| *id == f.id) {
             col = col.push(ui::sans(format!("{} answered · {}", pong.name, pong_line(pong)), 12.0, Weight::Normal, p.success()));
         }
