@@ -113,6 +113,12 @@ pub enum Cmd {
     Open {
         chat: Option<String>,
     },
+    /// Aflos's window left the front (`on`) or came back. The open chat keeps
+    /// streaming, but nothing in it is marked read, and we show offline,
+    /// until it's back. Sent on every change, and after hello when away.
+    Away {
+        on: bool,
+    },
     Send {
         chat: String,
         text: String,
@@ -857,6 +863,40 @@ pub mod signing;
 
 #[cfg(feature = "host")]
 pub mod harness;
+/// The name Aflos gave a file it hands over (`out-<pid>-<n>-<name>`), less
+/// its prefix.
+pub fn sent_name(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut parts = name.splitn(4, '-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("out"), Some(_), Some(_), Some(rest)) if !rest.is_empty() => rest.to_owned(),
+        _ => name,
+    }
+}
+
+/// A file's kind by its extension, for networks that want one.
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "ogg" | "opus" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
 #[cfg(feature = "host")]
 pub mod host;
 
