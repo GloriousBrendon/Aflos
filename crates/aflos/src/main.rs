@@ -318,6 +318,8 @@ struct Session {
     pick_query: String,
     /// An integration's friends view in the chat pane, while open.
     int_friends: Option<integrations::panes::Friends>,
+    /// A voice note being recorded for an integration chat: where it goes.
+    recording: Option<(WebChat, aflos_core::Recorder)>,
     /// The pins pane beside an integration chat, while open.
     pins: Option<integrations::panes::Pins>,
     /// The search pane beside an integration chat, while open.
@@ -568,6 +570,7 @@ impl Session {
             threads: None,
             search: None,
             pins: None,
+            recording: None,
             int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
@@ -1258,6 +1261,9 @@ enum Message {
     /// section's chats or not, and run it.
     SearchOpen,
     SearchClose,
+    /// The composer's mic: start a voice note, or stop and send it; drop it.
+    VoiceNote,
+    VoiceNoteCancel,
     /// Our vote in a poll: the message's web id and every answer picked.
     Vote(String, Vec<String>),
     /// The pins pane: open, close; pin or unpin a message (its id).
@@ -2347,6 +2353,44 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::VoiceNote => {
+            let Screen::LoggedIn(session) = &mut state.screen else { return Task::none() };
+            match session.recording.take() {
+                None => {
+                    let Some(chat) = session.web_chat.clone() else { return Task::none() };
+                    let device = (session.selected_input != DEFAULT_DEVICE).then(|| session.selected_input.clone());
+                    match aflos_core::Recorder::start(device) {
+                        Ok(rec) => session.recording = Some((chat, rec)),
+                        Err(err) => session.status = Some(format!("Couldn't record: {err}")),
+                    }
+                }
+                Some((chat, rec)) => {
+                    let dir = state.integrations.by_network(chat.network).map(|(e, _)| integrations::dir(&e.id).join("files"));
+                    let allowed = state.integrations.allows(chat.network, aflos_integration::Permission::Files);
+                    match (rec.finish(), dir.filter(|_| allowed)) {
+                        (Ok(note), Some(dir)) => {
+                            let path = dir.join(format!("voice-{}-{}.ogg", std::process::id(), now_ms()));
+                            match std::fs::write(&path, &note.ogg) {
+                                Ok(()) => {
+                                    let send = aflos_integration::Cmd::SendVoice { chat: chat.id, path, duration_ms: note.duration_ms, waveform: note.waveform };
+                                    state.integrations.send(chat.network, send);
+                                }
+                                Err(err) => session.status = Some(format!("Couldn't send the voice note: {err}")),
+                            }
+                        }
+                        (Ok(_), None) => session.status = Some(format!("{} can't take files.", chat.network.spec().name)),
+                        (Err(err), _) => session.status = Some(format!("Voice note not sent: {err}")),
+                    }
+                }
+            }
+            Task::none()
+        }
+        Message::VoiceNoteCancel => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.recording = None;
+            }
+            Task::none()
+        }
         Message::Vote(message, answers) => {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(chat) = session.web_chat.clone()
@@ -3337,6 +3381,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             session.selected_room = None;
             session.int_friends = None;
+            session.recording = None;
             session.web_chat = Some(channel);
             (session.hovered, session.reacting, session.replying, session.editing) = (None, None, None, None);
             (session.mesh_mine, session.mesh_editable, session.web_marks) = Default::default();
@@ -6120,14 +6165,27 @@ fn composer<'a>(
             border: iced::border::rounded(toggle_radius),
             ..button::Style::default()
         });
-    let field = row![
+    let mut field = row![
         ui::icon_button(ui::Icon::Paperclip, Some(Message::PickAttachment), false, p, l),
         emoji_toggle,
         input,
-        ui::primary_button(ui::icon(ui::Icon::Send, 16.0, p.accent_text()), Some(Message::SendMessage), p, l),
     ]
     .spacing(10)
     .align_y(iced::Alignment::Center);
+    // An integration chat that takes voice notes: the mic records one; a
+    // second click sends it.
+    let voice = session.web_chat.as_ref().is_some_and(|c| session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::VoiceNotes)));
+    if session.recording.is_some() {
+        field = field
+            .push(ui::mono("● recording", 12.0, p.danger()))
+            .push(ui::icon_button(ui::Icon::Close, Some(Message::VoiceNoteCancel), false, p, l))
+            .push(ui::icon_button(ui::Icon::Send, Some(Message::VoiceNote), true, p, l));
+    } else {
+        if voice {
+            field = field.push(ui::icon_button(ui::Icon::Mic, Some(Message::VoiceNote), false, p, l));
+        }
+        field = field.push(ui::primary_button(ui::icon(ui::Icon::Send, 16.0, p.accent_text()), Some(Message::SendMessage), p, l));
+    }
 
     let (fill, edge, radius) = (p.background(), p.border_ctrl(), l.control_radius() + 2.0);
     // Everything shown above the input goes in this one column, so the
