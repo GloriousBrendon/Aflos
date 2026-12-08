@@ -103,12 +103,17 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
             let kind = match preview {
                 // A picture: its preview at once, the full one when opened (PLAN-dm Task 18).
                 Some(bytes) => {
+                    // A sticker: 160 px wide from its preview (SPEC-stickers ST2).
+                    let (width, height) = match is_sticker(&a.mime).then(|| dimensions(&bytes)).flatten() {
+                        Some((w, h)) => (Some(160), Some(u64::from(h) * 160 / u64::from(w.max(1)))),
+                        None => (None, None),
+                    };
                     let key = format!("mesh-preview:{}:{index}", m.id);
                     rows.previews.push((key.clone(), bytes));
                     MessageKind::Image(aflos_core::ImageInfo {
                         media: MediaRef::web(key),
-                        width: None,
-                        height: None,
+                        width,
+                        height,
                         size: Some(a.size),
                         full: Some(MediaRef::web(full)),
                     })
@@ -254,11 +259,85 @@ pub(crate) fn older(state: &mut App) {
 /// decodes it, is at most `side` pixels each way. A picture is shown
 /// without a click, and its header is the sender's to write.
 pub(crate) fn fits(bytes: &[u8], side: u32) -> bool {
+    dimensions(bytes).is_some_and(|(w, h)| w <= side && h <= side)
+}
+
+/// A picture's size, from its header alone.
+fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format();
-    match reader.ok().and_then(|r| r.into_dimensions().ok()) {
-        Some((w, h)) => w <= side && h <= side,
-        None => false,
+    reader.ok()?.into_dimensions().ok()
+}
+
+/// Whether a file's type says it's a sticker (`image/png; sticker`).
+fn is_sticker(mime: &str) -> bool {
+    mime.starts_with("image/") && mime.split(';').skip(1).any(|p| p.trim() == "sticker")
+}
+
+/// The sticker collection: a folder on this device (SPEC-stickers ST3).
+pub(crate) fn sticker_dir() -> PathBuf {
+    data_dir().join("stickers")
+}
+
+/// The collection's pictures, by name.
+pub(crate) fn stickers() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = (std::fs::read_dir(sticker_dir()).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| STICKER_TYPES.contains(&e.to_ascii_lowercase().as_str())))
+        .collect();
+    all.sort();
+    all
+}
+
+/// What a sticker may be, and how big (ST4).
+pub(crate) const STICKER_TYPES: [&str; 5] = ["png", "webp", "gif", "jpg", "jpeg"];
+const STICKER_BYTES: u64 = 1024 * 1024;
+
+/// Copies a picture into the collection, under a name not taken yet.
+pub(crate) fn add_sticker(from: &std::path::Path) -> Result<(), String> {
+    let size = std::fs::metadata(from).map_err(|e| e.to_string())?.len();
+    if size > STICKER_BYTES {
+        return Err("a sticker is 1 MB at most".into());
     }
+    let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
+    image::load_from_memory(&bytes).map_err(|_| "that isn't a picture Aflos can show".to_string())?;
+    let name = safe_filename(&from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    std::fs::create_dir_all(sticker_dir()).map_err(|e| e.to_string())?;
+    let mut to = sticker_dir().join(&name);
+    let mut n = 1;
+    while to.exists() {
+        n += 1;
+        to = sticker_dir().join(format!("{n}-{name}"));
+    }
+    std::fs::write(&to, bytes).map_err(|e| e.to_string())
+}
+
+/// A sticker's preview (ST1): itself when small, else a PNG thumbnail (it
+/// keeps transparency), else a JPEG one; 16 KB at most, 640 px a side.
+fn sticker_preview(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() <= PREVIEW_BYTES && fits(data, PREVIEW_MAX_SIDE) {
+        return Some(data.to_vec());
+    }
+    let picture = image::load_from_memory(data).ok()?;
+    [160, 128, 96, 64]
+        .into_iter()
+        .find_map(|side| {
+            let mut png = Vec::new();
+            picture.thumbnail(side, side).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+            (png.len() <= PREVIEW_BYTES).then_some(png)
+        })
+        .or_else(|| preview_of(data))
+}
+
+/// A sticker to send: its preview's file, beside mesh-node's other sends.
+pub(crate) fn sticker_staged(path: &std::path::Path) -> Result<PathBuf, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let preview = sticker_preview(&bytes).ok_or("that sticker can't be shown")?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = data_dir().join("node").join("files").join(format!("sending-{nanos}"));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let to = dir.join("preview");
+    std::fs::write(&to, preview).map_err(|e| e.to_string())?;
+    Ok(to)
 }
 
 /// The chat a pins or search answer is for: a DM's ID, or a channel's.
@@ -767,6 +846,19 @@ mod tests {
         let counts: Vec<(u64, bool)> = info.answers.iter().map(|a| (a.2, a.3)).collect();
         assert_eq!(counts, [(0, false), (2, true)]);
         assert_eq!(info.voters[1], ["MESH1A", "MESH1ME"]);
+    }
+
+    /// SPEC-stickers ST1: a sticker's preview stays under 16 KB, and its
+    /// type is told apart from other pictures'.
+    #[test]
+    fn stickers_preview_small_and_are_told_apart() {
+        let big = image::RgbaImage::from_fn(512, 512, |x, y| image::Rgba([(x * 7 % 256) as u8, (y * 13 % 256) as u8, ((x ^ y) % 256) as u8, 200]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(big).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert!(png.len() > PREVIEW_BYTES);
+        let preview = sticker_preview(&png).unwrap();
+        assert!(preview.len() <= PREVIEW_BYTES && fits(&preview, PREVIEW_MAX_SIDE));
+        assert!(is_sticker("image/png; sticker") && !is_sticker("image/png") && !is_sticker("audio/ogg; sticker"));
     }
 
     fn message(id: &str, from: &str, text: &str) -> mesh::DmMessage {

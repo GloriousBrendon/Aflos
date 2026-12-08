@@ -316,6 +316,8 @@ struct Session {
     home_filter: Option<Network>,
     /// The emoji picker is open under the composer.
     emoji_open: bool,
+    /// The sticker collection, when the picker is open in an Aflos chat.
+    mesh_stickers: Vec<PathBuf>,
     /// An integration chat's custom emoji and stickers for the picker, and
     /// what's typed in its search.
     picks: Option<Picks>,
@@ -633,6 +635,7 @@ impl Session {
             folders_closed: Vec::new(),
             home_filter: None,
             emoji_open: false,
+            mesh_stickers: Vec::new(),
             picks: None,
             pick_query: String::new(),
             threads: None,
@@ -1324,6 +1327,11 @@ enum Message {
     PickQuery(String),
     /// Send a sticker (its id) to the open integration chat.
     SendSticker(String),
+    /// Send a sticker from the collection to the open Aflos chat; add one
+    /// (the file dialog, then its path) (SPEC-stickers).
+    MeshSticker(PathBuf),
+    MeshStickerAdd,
+    MeshStickerAdded(PathBuf),
     /// Finish the `@` or `#` being typed with this.
     Suggested(String),
     /// The threads pane: open for the chat shown, close, a new one's name
@@ -2723,6 +2731,10 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::ToggleEmoji => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.emoji_open = !session.emoji_open;
+                // An Aflos chat's stickers: the collection on this device.
+                if session.emoji_open && session.web_chat.as_ref().is_some_and(|c| c.network == Network::Mesh) {
+                    session.mesh_stickers = mesh_dm::stickers();
+                }
                 // An integration chat's own emoji and stickers, asked for each time it opens.
                 if session.emoji_open
                     && let Some((network, chat)) = session.int_history.chat.clone()
@@ -2753,6 +2765,38 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 if let Some(picks) = &session.picks {
                     let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
                     picks.fetch(&session.pick_query, &mut session.images, &clients);
+                }
+            }
+            Task::none()
+        }
+        Message::MeshSticker(path) => {
+            let Screen::LoggedIn(session) = &mut state.screen else { return Task::none() };
+            let Some(chat) = session.web_chat.clone().filter(|c| c.network == Network::Mesh) else { return Task::none() };
+            match (&state.mesh.node, mesh_dm::sticker_staged(&path)) {
+                (Some(node), Ok(preview)) => {
+                    mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), Some(&preview.to_string_lossy()), Some("sticker"));
+                    session.emoji_open = false;
+                }
+                (None, _) => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
+                (_, Err(err)) => session.status = Some(format!("Couldn't send that sticker: {err}")),
+            }
+            Task::none()
+        }
+        Message::MeshStickerAdd => Task::perform(
+            async {
+                rfd::AsyncFileDialog::new()
+                    .add_filter("Pictures", &mesh_dm::STICKER_TYPES)
+                    .pick_file()
+                    .await
+                    .map(|f| f.path().to_path_buf())
+            },
+            |path| path.map_or(Message::Noop, Message::MeshStickerAdded),
+        ),
+        Message::MeshStickerAdded(path) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                match mesh_dm::add_sticker(&path) {
+                    Ok(()) => session.mesh_stickers = mesh_dm::stickers(),
+                    Err(err) => session.status = Some(format!("Couldn't add that sticker: {err}")),
                 }
             }
             Task::none()
@@ -6668,6 +6712,18 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
             }
             grid = grid.push(line.wrap());
         }
+        grid = grid.push(ui::mono("Everyday", 10.0, p.text_muted()));
+    }
+    // An Aflos chat: the sticker collection on this device, and Add.
+    if session.web_chat.as_ref().is_some_and(|c| c.network == Network::Mesh) {
+        grid = grid.push(ui::mono("Stickers", 10.0, p.text_muted()));
+        let mut line = row![].spacing(4);
+        for path in &session.mesh_stickers {
+            let face = iced::widget::image(iced::widget::image::Handle::from_path(path)).width(64).height(64).content_fit(iced::ContentFit::Contain);
+            line = line.push(button(face).on_press(Message::MeshSticker(path.clone())).padding(2).style(flat_button_style(p)));
+        }
+        line = line.push(button(text("Add sticker…").size(12)).on_press(Message::MeshStickerAdd).padding([4, 10]).style(flat_button_style(p)));
+        grid = grid.push(line.wrap());
         grid = grid.push(ui::mono("Everyday", 10.0, p.text_muted()));
     }
     for chunk in EMOJI.chunks(PER_ROW) {
