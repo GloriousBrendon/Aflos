@@ -113,15 +113,18 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
                         full: Some(MediaRef::web(full)),
                     })
                 }
-                None => MessageKind::File(aflos_core::FileInfo {
-                    media: MediaRef::web(full),
-                    name: a.name.clone(),
-                    kind: "File".to_string(),
-                    size: Some(a.size),
-                    duration: None,
-                    waveform: Vec::new(),
-                    thumbnail: None,
-                }),
+                None => {
+                    let voice = voice_of(&a.mime);
+                    MessageKind::File(aflos_core::FileInfo {
+                        media: MediaRef::web(full),
+                        name: a.name.clone(),
+                        kind: if voice.is_some() { "Voice note" } else { "File" }.to_string(),
+                        size: Some(a.size),
+                        duration: voice.as_ref().map(|v| v.0 as f64 / 1000.0),
+                        waveform: voice.map(|v| v.1).unwrap_or_default(),
+                        thumbnail: None,
+                    })
+                }
             };
             rows.timeline.push(row(a.name.clone(), kind));
         }
@@ -312,6 +315,46 @@ fn poll_info(poll: &mesh::Poll, votes: &[mesh::Vote], me: &str, name: &impl Fn(&
         ends_ms: None,
         voters,
     }
+}
+
+/// Bars a voice note's kind carries (0-100 each, two hex digits a bar).
+const VOICE_BARS: usize = 64;
+
+/// A voice note's kind, the file's type parameters: `voice; ms=1200;
+/// wave=<hex>`.
+pub(crate) fn voice_kind(note: &aflos_core::VoiceNote) -> String {
+    let w = &note.waveform;
+    let bars: String = (0..VOICE_BARS.min(w.len()))
+        .map(|i| {
+            let (a, b) = (i * w.len() / VOICE_BARS.min(w.len()), ((i + 1) * w.len() / VOICE_BARS.min(w.len())).min(w.len()));
+            let top = w[a..b.max(a + 1)].iter().copied().max().unwrap_or(0);
+            format!("{:02x}", u32::from(top) * 100 / 255)
+        })
+        .collect();
+    format!("voice; ms={}; wave={bars}", note.duration_ms)
+}
+
+/// A voice note's length (ms) and waveform, from its file's type
+/// (`voice_kind`); `None` for any other file.
+fn voice_of(mime: &str) -> Option<(u64, Vec<u8>)> {
+    let mut params = mime.split(';').map(str::trim);
+    if !params.next()?.starts_with("audio/") || !params.clone().any(|p| p == "voice") {
+        return None;
+    }
+    let value = |key: &str| params.clone().find_map(|p| p.strip_prefix(key));
+    let ms = value("ms=")?.parse().ok()?;
+    let wave = value("wave=").and_then(unhex).unwrap_or_default();
+    Some((ms, wave.into_iter().map(|b| b.min(100)).collect()))
+}
+
+/// A recorded voice note as a file to send (mesh-node keeps its own copy).
+pub(crate) fn voice_file(note: &aflos_core::VoiceNote) -> std::io::Result<PathBuf> {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = data_dir().join("node").join("files").join(format!("sending-{nanos}"));
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("voice-note.ogg");
+    std::fs::write(&path, &note.ogg)?;
+    Ok(path)
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
@@ -632,7 +675,19 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
             };
             let key = file_url(&chat, &file.message, file.index);
             let path = std::path::Path::new(&file.path);
-            if matches!(session.images.get(&key), Some(None)) {
+            if session.player.as_ref().is_some_and(|pl| pl.key == key && pl.loading) {
+                // A voice note to play: decoded here (a few ms a minute).
+                match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| aflos_core::decode_voice(&b)) {
+                    Ok(samples) => {
+                        session.voice_pcm.insert(key.clone(), std::sync::Arc::new(samples));
+                        return play_voice(session, key, 0);
+                    }
+                    Err(err) => {
+                        session.player = None;
+                        session.status = Some(format!("Couldn't play that voice note: {err}"));
+                    }
+                }
+            } else if matches!(session.images.get(&key), Some(None)) {
                 // A picture being viewed: shown from memory, never opened.
                 match std::fs::read(path) {
                     Ok(bytes) if fits(&bytes, FULL_MAX_SIDE) => show_image(&mut session.images, &mut session.animations, &key, bytes),
@@ -673,6 +728,9 @@ pub(crate) fn failed(state: &mut App, error: &mesh::Error) {
     if let Screen::LoggedIn(session) = &mut state.screen {
         if error.func == "dmFetch" || error.func == "spaceFetch" {
             session.images.retain(|key, image| !(key.starts_with("mesh-file:") && image.is_none()));
+            if session.player.as_ref().is_some_and(|pl| pl.loading && pl.key.starts_with("mesh-file:")) {
+                session.player = None;
+            }
         }
         session.status = Some(error.message.clone());
     }
@@ -680,6 +738,19 @@ pub(crate) fn failed(state: &mut App, error: &mesh::Error) {
 
 #[cfg(test)]
 mod tests {
+    /// A voice note's length and waveform ride in its file's type and back.
+    #[test]
+    fn voice_notes_say_how_long() {
+        let note = aflos_core::VoiceNote { ogg: Vec::new(), duration_ms: 4200, waveform: (0..=255).collect() };
+        let kind = voice_kind(&note);
+        assert!(kind.len() < 200, "{kind}");
+        let (ms, wave) = voice_of(&format!("audio/ogg; {kind}")).unwrap();
+        assert_eq!((ms, wave.len()), (4200, VOICE_BARS));
+        assert_eq!(wave.last(), Some(&100));
+        assert!(voice_of("audio/ogg").is_none());
+        assert!(voice_of("image/png; voice; ms=3").is_none());
+    }
+
     use super::*;
 
     /// Counts come from the votes held: a single-choice poll counts each

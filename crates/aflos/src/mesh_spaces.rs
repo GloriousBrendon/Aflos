@@ -66,10 +66,10 @@ pub(crate) fn typing(node: &mesh::Node, chat: &str) {
         None => node.dm_typing(chat),
     }
 }
-pub(crate) fn send_file(node: &mesh::Node, chat: &str, path: &str, preview: Option<&str>) {
+pub(crate) fn send_file(node: &mesh::Node, chat: &str, path: &str, preview: Option<&str>, kind: Option<&str>) {
     match split(chat) {
-        Some((s, c)) => node.space_send_file(s, c, path, preview),
-        None => node.dm_send_file(chat, path, preview),
+        Some((s, c)) => node.space_send_file(s, c, path, preview, kind),
+        None => node.dm_send_file(chat, path, preview, kind),
     }
 }
 /// Sends a poll, or a vote in one (SPEC-polls).
