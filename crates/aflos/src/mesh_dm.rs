@@ -240,6 +240,33 @@ pub(crate) fn fits(bytes: &[u8], side: u32) -> bool {
     }
 }
 
+/// The chat a pins or search answer is for: a DM's ID, or a channel's.
+fn chat_of(id: &Option<String>, space: &Option<String>, channel: &Option<String>) -> Option<String> {
+    match (id, space, channel) {
+        (Some(id), _, _) => Some(id.clone()),
+        (None, Some(s), Some(c)) => Some(mesh_spaces::chat_id(s, c)),
+        _ => None,
+    }
+}
+
+/// Messages as the pins and search panes list them, with names.
+fn listed(state: &App, chat: &str, events: &[mesh::DmMessage]) -> Vec<aflos_integration::Message> {
+    let space = mesh_spaces::space_of(&state.mesh, chat);
+    (events.iter())
+        .map(|m| aflos_integration::Message {
+            id: m.id.clone(),
+            author_id: m.from.clone(),
+            author: mesh_spaces::name_in(&state.mesh, space, &m.from),
+            text: m.text.clone(),
+            at_ms: m.time,
+            media: (m.attachments.iter())
+                .map(|a| aflos_integration::Media { name: a.name.clone(), ..Default::default() })
+                .collect(),
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// A poll as the timeline's card, counted here from the votes this device
 /// holds (SPEC-polls PL4): a single-choice poll counts each first choice.
 fn poll_info(poll: &mesh::Poll, votes: &[mesh::Vote], me: &str, name: &impl Fn(&str) -> String) -> aflos_core::PollInfo {
@@ -500,31 +527,29 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
             }
         }
         mesh::Event::Pins(pins) => {
-            let id = match (&pins.id, &pins.space, &pins.channel) {
-                (Some(id), _, _) => id.clone(),
-                (None, Some(s), Some(c)) => mesh_spaces::chat_id(s, c),
-                _ => return Task::none(),
-            };
-            let names: Vec<(String, String)> = (pins.events.iter())
-                .map(|m| (m.from.clone(), mesh_spaces::name_in(&state.mesh, mesh_spaces::space_of(&state.mesh, &id), &m.from)))
-                .collect();
+            let Some(id) = chat_of(&pins.id, &pins.space, &pins.channel) else { return Task::none() };
+            let list = listed(state, &id, &pins.events);
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(pane) = session.pins.as_mut().filter(|x| x.network == Network::Mesh && x.chat == id)
             {
-                pane.list = (pins.events.iter().zip(names))
-                    .map(|(m, (from, name))| aflos_integration::Message {
-                        id: m.id.clone(),
-                        author_id: from,
-                        author: name,
-                        text: m.text.clone(),
-                        at_ms: m.time,
-                        media: (m.attachments.iter())
-                            .map(|a| aflos_integration::Media { name: a.name.clone(), ..Default::default() })
-                            .collect(),
-                        ..Default::default()
-                    })
-                    .collect();
-                pane.loaded = true;
+                (pane.list, pane.loaded) = (list, true);
+            }
+        }
+        mesh::Event::Found(found) => {
+            let Some(id) = chat_of(&found.id, &found.space, &found.channel) else { return Task::none() };
+            let name = (state.mesh.chats.iter().find(|c| c.id == id).map(|c| c.name.clone()))
+                .or_else(|| match &state.screen {
+                    Screen::LoggedIn(session) => session.web_chat.as_ref().filter(|c| c.id == id).map(|c| c.name.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let hits: Vec<aflos_integration::Hit> = (listed(state, &id, &found.events).into_iter())
+                .map(|message| aflos_integration::Hit { chat: id.clone(), chat_name: name.clone(), message })
+                .collect();
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(s) = session.search.as_mut().filter(|s| s.network == Network::Mesh && s.chat == id && s.asked == found.query)
+            {
+                (s.hits, s.total, s.busy) = (hits, found.total, false);
             }
         }
         mesh::Event::DmNotify(n) => {

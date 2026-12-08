@@ -358,7 +358,7 @@ pub(crate) fn chat_actions<'a>(
     };
     // An Aflos chat's panes: its pins.
     if network == Network::Mesh {
-        return vec![flat_mesh("Poll", Message::MeshPollNew), flat_mesh("Pins", Message::PinsOpen)];
+        return vec![flat_mesh("Poll", Message::MeshPollNew), flat_mesh("Pins", Message::PinsOpen), flat_mesh("Search", Message::SearchOpen)];
     }
     let Some((_, live)) = state.integrations.by_network(network) else {
         return Vec::new();
@@ -485,9 +485,14 @@ pub(crate) fn search<'a>(s: &'a Search, p: &'a theme::Palette, l: &theme::Layout
         ]
         .align_y(iced::Alignment::Center),
         text_input("Search messages", &s.query).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(13).padding([5, 8]),
-        iced::widget::checkbox(s.everywhere).label("Every chat here").on_toggle(Message::SearchEverywhere).size(14).text_size(12),
     ]
     .spacing(6);
+    // An Aflos chat is searched on this device alone (SPEC-search SR2, SR4).
+    list = list.push(if s.network == Network::Mesh {
+        Element::from(ui::mono("Only finds what this device has synced.", 11.0, p.text_muted()))
+    } else {
+        iced::widget::checkbox(s.everywhere).label("Every chat here").on_toggle(Message::SearchEverywhere).size(14).text_size(12).into()
+    });
     if s.busy {
         list = list.push(ui::mono("searching…", 11.0, p.text_muted()));
     } else if !s.asked.is_empty() {

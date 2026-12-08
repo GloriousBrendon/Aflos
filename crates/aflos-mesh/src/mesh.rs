@@ -67,6 +67,8 @@ pub enum Event {
     SpaceMessages(SpacePage),
     /// A chat's pinned messages (`Node::dm_pins`, `Node::space_pins`).
     Pins(Pins),
+    /// A search's answer (`Node::dm_search`, `Node::space_search`).
+    Found(Found),
     /// The reports this device holds for a Space it owns (P11).
     SpaceReports(SpaceReports),
     /// A new post by someone else in a channel.
@@ -312,6 +314,21 @@ pub struct Vote {
 /// Choices as `mesh-node` takes them: `0,2`.
 fn choice_list(choices: &[u8]) -> String {
     choices.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// A `meshFound`: what matched in a chat or channel on this device, the
+/// newest 50 first, and how many in all.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Found {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub space: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    pub query: String,
+    pub total: u64,
+    pub events: Vec<DmMessage>,
 }
 
 /// A `meshPins`: a chat's or channel's pinned messages, newest first.
@@ -927,6 +944,13 @@ impl Node {
     pub fn space_vote(&self, space: &str, channel: &str, message: &str, choices: &[u8]) {
         self.call("spaceVote", &[space, channel, message, &choice_list(choices)]);
     }
+    /// Searches a chat on this device (SPEC-search); answers with `Found`.
+    pub fn dm_search(&self, chat: &str, query: &str) {
+        self.call("dmSearch", &[chat, query]);
+    }
+    pub fn space_search(&self, space: &str, channel: &str, query: &str) {
+        self.call("spaceSearch", &[space, channel, query]);
+    }
     /// A chat's pinned messages, from this device's store; answers with `Pins`.
     pub fn dm_pins(&self, chat: &str) {
         self.call("dmPins", &[chat]);
@@ -1271,6 +1295,7 @@ fn line_event(line: &str) -> Option<Event> {
         }
         "meshSpaceMessages" => serde_json::from_str(payload).ok().map(Event::SpaceMessages),
         "meshPins" => serde_json::from_str(payload).ok().map(Event::Pins),
+        "meshFound" => serde_json::from_str(payload).ok().map(Event::Found),
         "meshSpaceReports" => serde_json::from_str(payload).ok().map(Event::SpaceReports),
         "meshCall" => serde_json::from_str(payload).ok().map(Event::Call),
         "meshVideo" => {

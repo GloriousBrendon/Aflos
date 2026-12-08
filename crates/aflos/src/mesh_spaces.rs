@@ -76,6 +76,12 @@ pub(crate) fn pin(node: &mesh::Node, chat: &str, message: &str, on: bool) {
     }
     pins(node, chat);
 }
+pub(crate) fn search(node: &mesh::Node, chat: &str, query: &str) {
+    match split(chat) {
+        Some((s, c)) => node.space_search(s, c, query),
+        None => node.dm_search(chat, query),
+    }
+}
 pub(crate) fn pins(node: &mesh::Node, chat: &str) {
     match split(chat) {
         Some((s, c)) => node.space_pins(s, c),
