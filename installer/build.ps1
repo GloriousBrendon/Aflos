@@ -1,4 +1,4 @@
-# Builds Aflos and its helpers in release, then dist\Aflos-Setup-<version>.exe:
+# Builds Aflos and mesh-node in release, then dist\Aflos-Setup-<version>.exe:
 # the one file a friend installs (SPEC-packaging). Runs on the Windows PC,
 # not the Linux box: it needs the MSVC toolchain and Inno Setup 6
 # (winget install JRSoftware.InnoSetup --scope user).

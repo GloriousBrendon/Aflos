@@ -56,10 +56,22 @@ jobs:
       # build.ps1 is the same script as on your PC (SPEC-packaging P1).
       - run: Aflos\installer\build.ps1
         shell: pwsh
+      # For integration authors (docs/integrations): checks theirs as Aflos runs it.
+      - name: Build the integration test harness
+        shell: pwsh
+        run: |
+          cd Aflos
+          # The C runtime linked in, as build.ps1 does for Aflos (D4).
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo build --release --target x86_64-pc-windows-msvc -p aflos-integration --features host --bin aflos-integration-test
+          if ($LASTEXITCODE) { throw "harness build failed" }
+          Copy-Item target/x86_64-pc-windows-msvc/release/aflos-integration-test.exe dist/aflos-integration-test-windows-x86_64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: Aflos/dist/Aflos-Setup-*.exe
+          path: |
+            Aflos/dist/Aflos-Setup-*.exe
+            Aflos/dist/aflos-integration-test-windows-x86_64.exe
 
   linux:
     # The binaries need a C library as new as 24.04's (glibc 2.39, distros
@@ -97,6 +109,7 @@ jobs:
       - name: Build
         run: |
           (cd Aflos && cargo build --release -p aflos)
+          (cd Aflos && cargo build --release -p aflos-integration --features host --bin aflos-integration-test)
           (cd Mesh-Node && cargo build --release -p mesh-node -p mesh-fx)
       - name: Pack
         run: |
@@ -109,10 +122,13 @@ jobs:
              $d/
           cp -r Aflos/crates/aflos/assets/hicolor $d/
           tar czf $d.tar.gz $d
+          cp Aflos/target/release/aflos-integration-test aflos-integration-test-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: "*-linux-x86_64.tar.gz"
+          path: |
+            *-linux-x86_64.tar.gz
+            aflos-integration-test-linux-x86_64
 
   # Runs on a dry run too: the files and their SHA256SUMS are checked either
   # way; only a v* tag publishes them.
@@ -131,11 +147,12 @@ jobs:
         with: { merge-multiple: true }
       - name: Check the files and write SHA256SUMS
         run: |
-          for pattern in 'Aflos-Setup-*.exe' 'aflos-*-linux-x86_64.tar.gz'; do
+          for pattern in 'Aflos-Setup-*.exe' 'aflos-*-linux-x86_64.tar.gz' 'aflos-integration-test-*'; do
             n=$(compgen -G "$pattern" | wc -l)
-            [ "$n" -eq 1 ] || { echo "::error::expected one $pattern, found $n"; ls -l; exit 1; }
+            want=1; [ "$pattern" = 'aflos-integration-test-*' ] && want=2
+            [ "$n" -eq "$want" ] || { echo "::error::expected one $pattern, found $n"; ls -l; exit 1; }
           done
-          sha256sum Aflos-Setup-*.exe aflos-*.tar.gz > SHA256SUMS
+          sha256sum Aflos-Setup-*.exe aflos-*.tar.gz aflos-integration-test-* > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -145,6 +162,7 @@ jobs:
           path: |
             *.exe
             *.tar.gz
+            aflos-integration-test-*
             SHA256SUMS
       # This version's CHANGELOG.md section heads the notes; a dry run checks
       # that it's there.
@@ -169,8 +187,11 @@ jobs:
           It installs into `~/.local/bin` with a menu entry, no root needed.
           It needs opus, ALSA and PipeWire, which desktop distros have.
 
+          `aflos-integration-test-*` checks an integration you're building; see
+          docs/integrations in the repository.
+
           Check your download against `SHA256SUMS`.
           EOF
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --prerelease \
             --title "Aflos $GITHUB_REF_NAME" --notes-file notes.md \
-            Aflos-Setup-*.exe aflos-*.tar.gz SHA256SUMS
+            Aflos-Setup-*.exe aflos-*.tar.gz aflos-integration-test-* SHA256SUMS

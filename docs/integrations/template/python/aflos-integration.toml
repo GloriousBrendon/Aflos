@@ -1,0 +1,17 @@
+# Inside your zip, beside the program. In a GitHub release, a copy of this
+# file sits beside the zips, with each zip's real sha256 (build_zip.py
+# prints it). Change the id to your own reverse-DNS name.
+id = "org.example.echo"
+name = "Echo"
+version = "0.1.0"
+publisher = "Your name"
+protocol = 1
+permissions = []
+
+# Needs python3 on the computer. Add a [platforms.windows-x86_64] entry to
+# offer it on Windows too (a launcher .exe, or a program packed with
+# PyInstaller).
+[platforms.linux-x86_64]
+asset = "echo-linux-x86_64.zip"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+program = "echo.py"
