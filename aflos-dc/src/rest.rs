@@ -60,6 +60,30 @@ impl Rest {
         resp.error_for_status().map(drop).map_err(|e| anyhow!("send HTTP {e}"))
     }
 
+    /// Sends a file, with `caption` as the message text, the way the client
+    /// does: one multipart message with the file as `files[0]`.
+    pub async fn send_file(&self, channel_id: &str, name: &str, mime: &str, data: Vec<u8>, caption: &str) -> std::result::Result<(), String> {
+        let payload = json!({ "content": caption, "attachments": [{ "id": "0", "filename": name }] });
+        let part = |kind: &str| reqwest::multipart::Part::bytes(data.clone()).file_name(name.to_owned()).mime_str(kind);
+        // A kind reqwest can't read goes as plain bytes.
+        let file = part(mime).or_else(|_| part("application/octet-stream")).map_err(|e| e.to_string())?;
+        let form = reqwest::multipart::Form::new().text("payload_json", payload.to_string()).part("files[0]", file);
+        let resp = self
+            .req(reqwest::Method::POST, &format!("/channels/{channel_id}/messages"))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        match resp.status() {
+            s if s.is_success() => Ok(()),
+            reqwest::StatusCode::PAYLOAD_TOO_LARGE => Err("it's bigger than Discord allows (10 MB without Nitro)".into()),
+            s => {
+                let body: Value = resp.json().await.unwrap_or(Value::Null);
+                Err(body.get("message").and_then(Value::as_str).map_or_else(|| format!("HTTP {s}"), str::to_owned))
+            }
+        }
+    }
+
     /// Downloads a CDN picture (avatars, attachments) through our own network.
     pub async fn fetch_media(&self, url: &str) -> std::result::Result<Vec<u8>, String> {
         let resp = self.http.get(url).header("User-Agent", gateway::USER_AGENT).send().await.map_err(|e| e.to_string())?;

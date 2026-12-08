@@ -3,7 +3,7 @@
 //! account's token comes back encrypted to a key we made here. The token is
 //! stored in the data dir, nowhere else. Or email + password (and a 2FA code),
 //! the web client's `/auth/login`; no captcha path, so when Discord asks for
-//! one this reports it rather than solving it.
+//! one (for either way in) this reports it rather than solving it.
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +45,8 @@ pub enum Update {
     Qr(String),
     /// The token: linked. Store it and bring up the gateway.
     Token(String),
+    /// The phone approved, but Discord wouldn't hand over the token: why.
+    Failed(String),
 }
 
 fn b64(s: &str) -> Result<Vec<u8>> {
@@ -102,8 +104,10 @@ pub async fn remote_auth(updates: mpsc::UnboundedSender<Update>) -> Result<()> {
                     "pending_ticket" => {}
                     "pending_login" => {
                         let ticket = v["ticket"].as_str().ok_or_else(|| anyhow!("no ticket"))?.to_owned();
-                        let token = redeem(&key, &ticket).await?;
-                        let _ = updates.send(Update::Token(token));
+                        match redeem(&key, &ticket).await {
+                            Ok(token) => drop(updates.send(Update::Token(token))),
+                            Err(e) => drop(updates.send(Update::Failed(e.to_string()))),
+                        }
                         return Ok(());
                     }
                     "cancel" => return Err(anyhow!("login cancelled on the phone")),
@@ -166,7 +170,7 @@ fn password_step(answer: Result<Value>) -> Password {
         return Password::Code { ticket: ticket.to_owned() };
     }
     if v.get("captcha_key").is_some() || v.get("captcha_sitekey").is_some() {
-        return Password::Failed("Discord wants a captcha for this sign-in, which Aflos can't show. Try again later, or sign in once from the QR code.".into());
+        return Password::Failed("Discord wants a captcha for this sign-in, which Aflos can't show. Scan the code above with the Discord app instead, or try again later.".into());
     }
     // `{errors: {login: {_errors: [{code, message}]}}}`, or a top-level message.
     let first = v["errors"].as_object().and_then(|e| e.values().find_map(|f| f["_errors"][0].as_object().cloned()));
@@ -192,7 +196,10 @@ async fn redeem(key: &RsaPrivateKey, ticket: &str) -> Result<String> {
         .await
         .map_err(|e| anyhow!("login post: {e}"))?;
     let v: Value = resp.json().await.map_err(|e| anyhow!("login json: {e}"))?;
-    let encrypted = v["encrypted_token"].as_str().ok_or_else(|| anyhow!("no encrypted_token: {v}"))?;
+    if v.get("captcha_key").is_some() || v.get("captcha_sitekey").is_some() {
+        return Err(anyhow!("Discord wants a captcha for this sign-in too, which Aflos can't show. Try again later, or from another network."));
+    }
+    let encrypted = v["encrypted_token"].as_str().ok_or_else(|| anyhow!("Discord refused the code: {}", v["message"].as_str().unwrap_or("no reason given")))?;
     let bytes = b64(encrypted)?;
     let token = key.decrypt(Oaep::new::<Sha256>(), &bytes).map_err(|e| anyhow!("decrypt token: {e}"))?;
     String::from_utf8(token).map_err(|e| anyhow!("token utf8: {e}"))

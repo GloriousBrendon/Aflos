@@ -36,9 +36,10 @@ struct Edge {
     names: HashMap<String, String>,
     /// Fetches waiting, by URL.
     fetches: HashMap<String, ai::FetchForm>,
-    /// Commands waiting on a report: a DM being opened, invites.
+    /// Commands waiting on a report: a DM being opened, invites, files.
     dm: Option<u64>,
     invites: VecDeque<u64>,
+    files_sent: VecDeque<u64>,
     /// The section whose member list was asked for, and the last one sent.
     members: Option<String>,
     sent_members: Option<Value>,
@@ -47,6 +48,11 @@ struct Edge {
     signed_in: bool,
     /// The sign-in form went out (once a sign-in, so its error stays up).
     form_sent: bool,
+    /// Discord wanted a captcha for the password: sign-in is by QR code
+    /// now, the latest one here, with the last error kept under it.
+    qr: Option<String>,
+    qr_mode: bool,
+    qr_error: Option<String>,
 }
 
 static EDGE: Mutex<Option<Edge>> = Mutex::new(None);
@@ -169,7 +175,7 @@ pub fn hello_back() -> ai::HelloBack {
         },
         supports: ai::Supports {
             sign_in: vec![ai::SignInKind::Form, ai::SignInKind::Code],
-            actions: vec![Send, StartChat, JoinByLink, Members],
+            actions: vec![Send, SendFiles, StartChat, JoinByLink, Members],
             calls: Some(ai::Calls {
                 video: true,
                 screen: true,
@@ -220,7 +226,8 @@ pub fn turn(line: &str) -> Option<Turned> {
         t
     };
     Some(match body {
-        C::Hello(_) | C::Ping | C::AudioDevices { .. } => ok(Turned::Done),
+        // Discord marks nothing read on its own: nothing to hold while away.
+        C::Hello(_) | C::Ping | C::AudioDevices { .. } | C::Away { .. } => ok(Turned::Done),
         C::Quit => Turned::Quit,
         C::SignIn { values } => {
             let field = |k: &str| values.get(k).cloned().unwrap_or_default();
@@ -230,6 +237,19 @@ pub fn turn(line: &str) -> Option<Turned> {
         C::SignOut => ok(call("signOut", [])),
         C::Open { chat } => ok(call("open", chat)),
         C::Send { chat, text, .. } => ok(call("send", [chat, text])),
+        // Answered on `dcFileSent`.
+        C::SendFile { chat, path, caption } => match std::fs::read(&path) {
+            Ok(data) => {
+                edge(|e| e.files_sent.push_back(id));
+                let name = ai::sent_name(&path);
+                let mime = ai::mime_of(&name).to_owned();
+                call("sendFile", [chat, name, mime, B64.encode(data), caption])
+            }
+            Err(e) => {
+                reply(id, Err(format!("couldn't read the file: {e}")));
+                Turned::Done
+            }
+        },
         C::Fetch { key, form } => {
             reply(id, Ok(()));
             edge(|e| e.fetches.insert(key.clone(), form));
@@ -300,8 +320,16 @@ pub fn emit(binding: &str, payload: &Value) {
     let error = || payload["error"].as_str().map(str::to_owned);
     match binding {
         "meshQr" => {
-            // Signing in is by password here; the QR code isn't passed on.
-            if !edge(|e| e.signed_in || std::mem::replace(&mut e.form_sent, true)) {
+            // Signing in is by password, until Discord wants a captcha for it:
+            // then by QR code (`qr_mode`), each new code replacing the last.
+            let svg = s(&payload["svg"]);
+            let (qr_mode, first) = edge(|e| {
+                e.qr = Some(svg);
+                (e.qr_mode, !e.signed_in && !std::mem::replace(&mut e.form_sent, true))
+            });
+            if qr_mode {
+                send_qr();
+            } else if first {
                 send(&ai::Event::Status { state: ai::State::SignedOut, error: None });
                 send(&ai::Event::SignIn(sign_in_form()));
             }
@@ -310,10 +338,26 @@ pub fn emit(binding: &str, payload: &Value) {
             Some("code") => send(&ai::Event::SignIn(ai::SignIn::Code {
                 prompt: "Discord sent you a code (your authenticator app or a text). Type it here.".into(),
             })),
-            _ => send(&ai::Event::SignIn(ai::SignIn::Failed { error: error().unwrap_or_else(|| "That didn't work.".into()) })),
+            _ => {
+                let error = error().unwrap_or_else(|| "That didn't work.".into());
+                // ponytail: matches login.rs's own wording; a variant if more reasons switch to QR.
+                let qr_mode = edge(|e| {
+                    e.qr_mode |= error.contains("captcha");
+                    e.qr_error = Some(error.clone());
+                    e.qr_mode
+                });
+                if qr_mode {
+                    send_qr();
+                } else {
+                    send(&ai::Event::SignIn(ai::SignIn::Failed { error }));
+                }
+            }
         },
         "dcReady" => {
-            edge(|e| (e.signed_in, e.form_sent) = (true, false));
+            edge(|e| {
+                (e.signed_in, e.form_sent, e.qr_mode) = (true, false, false);
+                e.qr_error = None;
+            });
             send(&ai::Event::Status { state: ai::State::Online, error: None });
         }
         "meshEmit" => {
@@ -356,6 +400,7 @@ pub fn emit(binding: &str, payload: &Value) {
             reply(id, Ok(()));
             send(&ai::Event::Show { chat: s(&payload["id"]) });
         }
+        "dcFileSent" => reply(edge(|e| e.files_sent.pop_front()).unwrap_or(0), error().map_or(Ok(()), Err)),
         "meshInvite" => match payload["state"].as_str() {
             Some("joined") => reply(edge(|e| e.invites.pop_front()).unwrap_or(0), Ok(())),
             Some("failed") => reply(edge(|e| e.invites.pop_front()).unwrap_or(0), Err(error().unwrap_or_default())),
@@ -380,6 +425,16 @@ pub fn emit(binding: &str, payload: &Value) {
             Err("Your Discord plan caps these settings (without Nitro, screen share stays at 720p 30 fps)".into()),
         ),
         other => log::debug!("not passed on: {other}"),
+    }
+}
+
+/// The QR sign-in step: the latest code, the last error under it (a new
+/// step clears the one shown).
+fn send_qr() {
+    let (svg, error) = edge(|e| (e.qr.clone(), e.qr_error.clone()));
+    send(&ai::Event::SignIn(ai::SignIn::Qr { png: None, svg }));
+    if let Some(error) = error {
+        send(&ai::Event::SignIn(ai::SignIn::Failed { error }));
     }
 }
 
@@ -761,5 +816,37 @@ mod tests {
         let v: Value = serde_json::from_str(&video_quality()).unwrap();
         assert_eq!(v["screen"]["fps"], 60);
         assert_eq!(hello_back().supports.settings.len(), 6);
+    }
+
+    #[test]
+    fn files_go_out_under_their_own_name() {
+        let path = std::env::temp_dir().join(format!("out-{}-0-cat pic.png", std::process::id()));
+        std::fs::write(&path, b"png").unwrap();
+        let line = ai::Command {
+            id: 7,
+            body: ai::Cmd::SendFile { chat: "t1".into(), path: path.clone(), caption: "look".into() },
+        }
+        .to_line();
+        let Some(Turned::Call { func, args }) = turn(&line) else { panic!("not a call") };
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(func, "sendFile");
+        assert_eq!(args, ["t1", "cat pic.png", "image/png", &B64.encode(b"png"), "look"]);
+        assert_eq!(edge(|e| e.files_sent.pop_back()), Some(7));
+        assert!(hello_back().supports.actions.contains(&ai::Action::SendFiles));
+    }
+
+    #[test]
+    fn a_captcha_turns_sign_in_to_the_qr_code() {
+        let qr_mode = || edge(|e| e.qr_mode);
+        emit("meshQr", &json!({ "svg": "<svg>a</svg>" }));
+        emit("meshLogin", &json!({ "state": "failed", "error": "Login or password is invalid." }));
+        assert!(!qr_mode(), "a wrong password keeps the form");
+        emit("meshLogin", &json!({ "state": "failed", "error": "Discord wants a captcha for this sign-in" }));
+        assert!(qr_mode());
+        emit("meshQr", &json!({ "svg": "<svg>b</svg>" }));
+        assert_eq!(edge(|e| e.qr.clone()).as_deref(), Some("<svg>b</svg>"));
+        assert!(edge(|e| e.qr_error.clone()).is_some_and(|e| e.contains("captcha")), "the reason stays under a new code");
+        emit("dcReady", &json!({}));
+        assert!(!qr_mode() && edge(|e| e.qr_error.is_none()));
     }
 }

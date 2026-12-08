@@ -152,6 +152,7 @@ async fn main() -> anyhow::Result<()> {
         store: Store::load(dir.join("chats.json")),
         dir,
         open: None,
+        away: false,
         call: None,
         seq: 0,
         emit_due: false,
@@ -229,6 +230,9 @@ struct App {
     store: Store,
     dir: PathBuf,
     open: Option<String>,
+    /// Aflos's window isn't in front: the open chat still streams, but nothing's marked read
+    /// and we show offline.
+    away: bool,
     call: Option<Call>,
     seq: u64,
     emit_due: bool,
@@ -463,7 +467,9 @@ impl App {
         if is_open {
             self.emit_messages(&chat_id);
             // On screen in Aflos, so seen the moment it lands (as WhatsApp Web does when focused).
-            self.mark_read(&chat_id, false);
+            if !self.away {
+                self.mark_read(&chat_id, false);
+            }
         }
         if src.is_group {
             self.fetch_group_names(Some(&chat_id));
@@ -711,9 +717,11 @@ impl App {
                 self.emit_messages(&id);
                 self.open = Some(id.clone());
                 // Opening a chat marks it read, here and on the phone, as WhatsApp Web does.
-                self.mark_read(&id, true);
+                if !self.away {
+                    self.mark_read(&id, true);
+                }
                 // Online and "last seen" come only while we're online too, as on WhatsApp Web.
-                self.set_presence(true);
+                self.set_presence(!self.away);
                 if !id.ends_with("@g.us")
                     && let Ok(jid) = id.parse::<Jid>()
                 {
@@ -796,6 +804,14 @@ impl App {
                     }
                 }
                 self.emit_call();
+            }
+            "away" => {
+                self.away = arg(0) == "true";
+                self.set_presence(!self.away && self.open.is_some());
+                // Back in front: what arrived meanwhile is read now.
+                if !self.away && let Some(id) = self.open.clone() {
+                    self.mark_read(&id, true);
+                }
             }
             "callCamera" => self.call_video(Some(arg(0) == "true"), None),
             "callScreen" => self.call_video(None, Some((arg(0) == "true", arg(1)))),

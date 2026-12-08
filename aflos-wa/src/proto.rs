@@ -10,7 +10,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// What a protocol command turned into.
@@ -145,6 +145,7 @@ pub fn turn(line: &str) -> Option<Turned> {
         C::SignIn { .. } | C::SignInCode { .. } => ok(Turned::Done),
         C::SignOut => ok(call("signOut", [])),
         C::Open { chat } => ok(call("open", chat)),
+        C::Away { on } => ok(call("away", [flag(on)])),
         C::Send {
             chat,
             text,
@@ -160,8 +161,8 @@ pub fn turn(line: &str) -> Option<Turned> {
         } => match std::fs::read(&path) {
             Ok(data) => {
                 edge(|e| e.sends.push_back(id));
-                let name = sent_name(&path);
-                let mime = mime_of(&name).to_string();
+                let name = ai::sent_name(&path);
+                let mime = ai::mime_of(&name).to_string();
                 call("sendFile", [chat, name, mime, B64.encode(data), caption])
             }
             Err(e) => {
@@ -252,39 +253,6 @@ fn write(key: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let path = edge(|e| e.files.clone()).join(format!("{safe}.{ext}"));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path)
-}
-
-/// The name Aflos gave a file it hands over (`out-<pid>-<n>-<name>`), less
-/// its prefix.
-fn sent_name(path: &Path) -> String {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut parts = name.splitn(4, '-');
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("out"), Some(_), Some(_), Some(rest)) if !rest.is_empty() => rest.to_owned(),
-        _ => name,
-    }
-}
-
-fn mime_of(name: &str) -> &'static str {
-    let ext = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "mp4" => "video/mp4",
-        "mov" => "video/quicktime",
-        "ogg" | "opus" => "audio/ogg",
-        "mp3" => "audio/mpeg",
-        "pdf" => "application/pdf",
-        _ => "application/octet-stream",
-    }
 }
 
 /// One of this helper's reports, as protocol events.
@@ -782,18 +750,6 @@ mod tests {
             ("wa-gif:G", ai::MediaKind::Gif)
         );
         assert_eq!(got.media[1].preview.as_deref(), Some("wa-thumb:G"));
-    }
-
-    #[test]
-    fn files_aflos_hands_over_keep_their_names() {
-        assert_eq!(
-            sent_name(Path::new("/f/out-1234-0-holiday photo.jpg")),
-            "holiday photo.jpg"
-        );
-        assert_eq!(sent_name(Path::new("/f/out-1234-2-a-b-c.pdf")), "a-b-c.pdf");
-        assert_eq!(sent_name(Path::new("/f/plain.png")), "plain.png");
-        assert_eq!(mime_of("x.JPG"), "image/jpeg");
-        assert_eq!(mime_of("x.bin"), "application/octet-stream");
     }
 
     #[test]
