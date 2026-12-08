@@ -135,7 +135,7 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Press { chat: s("c1"), message: s("m1"), component: s("ok"), values: vec![s("a")] },
         Cmd::Commands { chat: s("c1") },
         Cmd::RunCommand { chat: s("c1"), command: s("99"), options: vec![(s("sides"), s("6"))] },
-        Cmd::SubmitForm { id: s("f1"), values: vec![(s("why"), s("because"))] },
+        Cmd::SubmitForm { form: s("f1"), values: vec![(s("why"), s("because"))] },
         Cmd::Unreact { message: s("m1"), emoji: s(":wave:") },
         Cmd::Setting {
             key: s("hd"),

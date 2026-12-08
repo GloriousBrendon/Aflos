@@ -289,7 +289,7 @@ pub enum Cmd {
     },
     /// A filled-in [`Event::Form`]: each field's id and value.
     SubmitForm {
-        id: String,
+        form: String,
         values: Vec<(String, String)>,
     },
     /// Our vote in a message's poll: every answer we pick (none takes the
