@@ -316,6 +316,9 @@ struct Session {
     /// what's typed in its search.
     picks: Option<Picks>,
     pick_query: String,
+    /// The `@` or `#` being typed in an integration chat, and what it could be.
+    suggest_query: String,
+    suggestions: Vec<aflos_integration::Suggestion>,
     /// A file chosen in the composer, waiting to send (with the draft as caption).
     pending_attachment: Option<Attachment>,
     /// More files dropped at once, sent after it (without a caption).
@@ -554,6 +557,8 @@ impl Session {
             emoji_open: false,
             picks: None,
             pick_query: String::new(),
+            suggest_query: String::new(),
+            suggestions: Vec::new(),
             pending_attachment: None,
             queued_attachments: Vec::new(),
             paste_tip: false,
@@ -1231,6 +1236,8 @@ enum Message {
     PickQuery(String),
     /// Send a sticker (its id) to the open integration chat.
     SendSticker(String),
+    /// Finish the `@` or `#` being typed with this.
+    Suggested(String),
     /// Open the native file picker for an attachment.
     PickAttachment,
     /// The picker finished (None if cancelled or unreadable).
@@ -2214,9 +2221,36 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     state.integrations.send(chat.network, typing);
                     state.typed = Some((chat.id.clone(), std::time::Instant::now()));
                 }
+                let edit = action.is_edit();
                 session.message_draft.perform(action);
+                // An `@name` or `#channel` being typed at the end: ask what it could be.
+                if edit {
+                    let draft = session.message_draft.text();
+                    let last = draft.rsplit(char::is_whitespace).next().unwrap_or("");
+                    let query = if last.starts_with(['@', '#']) && !draft.ends_with(char::is_whitespace) { last.to_string() } else { String::new() };
+                    if query != session.suggest_query {
+                        session.suggest_query = query.clone();
+                        session.suggestions.clear();
+                        if !query.is_empty()
+                            && let Some(chat) = session.web_chat.as_ref().filter(|c| session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::Suggest)))
+                        {
+                            state.integrations.send(chat.network, aflos_integration::Cmd::Suggest { chat: chat.id.clone(), query });
+                        }
+                    }
+                }
             }
             Task::none()
+        }
+        Message::Suggested(insert) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                let draft = session.message_draft.text();
+                let keep = draft.trim_end_matches(|c: char| !c.is_whitespace());
+                session.message_draft = text_editor::Content::with_text(&format!("{keep}{insert} "));
+                session.message_draft.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                session.suggest_query.clear();
+                session.suggestions.clear();
+            }
+            focus_composer()
         }
         Message::ToggleEmoji => {
             if let Screen::LoggedIn(session) = &mut state.screen {
@@ -5894,6 +5928,24 @@ fn composer<'a>(
     let mut outer = column![].spacing(6);
     if session.emoji_open {
         outer = outer.push(emoji_picker(session, p, l));
+    }
+    if !session.suggestions.is_empty() {
+        let mut list = column![].spacing(0);
+        for s in session.suggestions.iter().take(8) {
+            list = list.push(
+                button(row![ui::sans(&s.label, 13.0, Weight::Semibold, p.text_bright()), ui::mono(&s.detail, 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
+                    .on_press(Message::Suggested(s.insert.clone()))
+                    .width(Length::Fill)
+                    .padding([4, 8])
+                    .style(flat_button_style(p)),
+            );
+        }
+        let (fill, edge) = (p.background(), p.border_ctrl());
+        outer = outer.push(container(list).padding(4).max_width(420).style(move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(6).color(edge).width(1),
+            ..container::Style::default()
+        }));
     }
     if session.paste_tip && session.pending_attachment.is_none() {
         outer = outer.push(
