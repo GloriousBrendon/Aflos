@@ -77,6 +77,11 @@ pub enum Event {
     },
     /// Where our call stands (SPEC-calls): a DM call or a voice channel.
     Call(Call),
+    /// A frame of a call's video (SPEC-video): `track` is the person's ID,
+    /// `<id>:screen` for a screen; ours are `me` and `me:screen`.
+    Video { track: String, local: bool, jpeg: String },
+    VideoEnded { track: String },
+    VideoSources { cameras: Vec<VideoSource>, screens: Vec<VideoSource> },
     /// The mic's level after processing (dBFS), and whether it goes out:
     /// about 15 a second in a call or the mic test (SPEC-audio A5).
     AudioLevel {
@@ -194,6 +199,40 @@ pub struct Call {
     pub channel: Option<String>,
     #[serde(default)]
     pub people: Vec<String>,
+    /// Our camera and screen are on (SPEC-video).
+    #[serde(default)]
+    pub camera: bool,
+    #[serde(default)]
+    pub screen: bool,
+    /// What the others offer to be watched.
+    #[serde(default)]
+    pub videos: Vec<Offer>,
+}
+
+/// A camera or screen someone in the call offers (SPEC-video V4).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Offer {
+    pub who: String,
+    /// `camera` or `screen`.
+    pub track: String,
+    #[serde(default)]
+    pub watching: bool,
+    /// It has all the watchers it takes (V5).
+    #[serde(default)]
+    pub full: bool,
+}
+
+/// A camera, screen or window to share (`meshVideoSources`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct VideoSource {
+    pub id: String,
+    pub name: String,
+    /// `screen` or `window` (cameras have none).
+    #[serde(default)]
+    pub kind: String,
+    /// A screen's or window's: a small JPEG, base64.
+    #[serde(default)]
+    pub thumbnail: String,
 }
 
 /// A `meshDmChats` row: a 1:1 (`id` is the friend's ID) or a group.
@@ -987,6 +1026,26 @@ impl Node {
         self.call("callPtt", &[mode]);
     }
     /// Microphone and speakers by name, `""` for the default.
+    /// Our camera on (`camera`: its id, `""` the first) or off (SPEC-video).
+    pub fn call_camera(&self, on: bool, camera: &str) {
+        self.call("callCamera", &[if on { "on" } else { "off" }, camera]);
+    }
+
+    /// Shares a screen or window at `fps` (15 or 30); `None` stops.
+    pub fn call_screen(&self, source: Option<&str>, fps: u32) {
+        self.call("callScreen", &[source.unwrap_or(""), &fps.to_string()]);
+    }
+
+    /// Watches someone's `camera` or `screen`, or stops.
+    pub fn call_watch(&self, who: &str, track: &str, on: bool) {
+        self.call("callWatch", &[who, track, if on { "on" } else { "off" }]);
+    }
+
+    /// Asks for the cameras and screens there are (`VideoSources`).
+    pub fn video_sources(&self) {
+        self.call("videoSources", &[]);
+    }
+
     pub fn call_devices(&self, input: &str, output: &str) {
         self.call("callDevices", &[input, output]);
     }
@@ -1125,6 +1184,27 @@ fn line_event(line: &str) -> Option<Event> {
         "meshSpaceMessages" => serde_json::from_str(payload).ok().map(Event::SpaceMessages),
         "meshSpaceReports" => serde_json::from_str(payload).ok().map(Event::SpaceReports),
         "meshCall" => serde_json::from_str(payload).ok().map(Event::Call),
+        "meshVideo" => {
+            let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+            Some(Event::Video {
+                track: v["track"].as_str()?.to_owned(),
+                local: v["local"].as_bool().unwrap_or(false),
+                jpeg: v["jpeg"].as_str()?.to_owned(),
+            })
+        }
+        "meshVideoEnded" => {
+            let v: serde_json::Value = serde_json::from_str(payload).ok()?;
+            Some(Event::VideoEnded { track: v["track"].as_str()?.to_owned() })
+        }
+        "meshVideoSources" => {
+            #[derive(Deserialize)]
+            struct Sources {
+                cameras: Vec<VideoSource>,
+                screens: Vec<VideoSource>,
+            }
+            let s: Sources = serde_json::from_str(payload).ok()?;
+            Some(Event::VideoSources { cameras: s.cameras, screens: s.screens })
+        }
         "meshAudioLevel" => {
             let v: serde_json::Value = serde_json::from_str(payload).ok()?;
             Some(Event::AudioLevel {
@@ -1347,6 +1427,27 @@ mod tests {
     /// The Space events (SPEC-spaces S12, PLAN-spaces Task 11b): the list
     /// with each channel's counts, a channel's page (a DM page's lines),
     /// notifications that say if they mention you, and typing.
+    /// SPEC-video's events, and a call's offers.
+    #[test]
+    fn video_events() {
+        let c = r#"{"state":"live","id":"ab","with":"mesh1b","camera":true,"screen":false,"videos":[{"who":"mesh1b","track":"screen","watching":true,"full":false}]}"#;
+        let Some(Event::Call(call)) = line_event(&line("meshCall", c)) else {
+            panic!()
+        };
+        assert!(call.camera && !call.screen);
+        assert_eq!((call.videos[0].track.as_str(), call.videos[0].watching), ("screen", true));
+        let v = r#"{"track":"mesh1b:screen","local":false,"jpeg":"AAAA"}"#;
+        let Some(Event::Video { track, local, jpeg }) = line_event(&line("meshVideo", v)) else {
+            panic!()
+        };
+        assert_eq!((track.as_str(), local, jpeg.as_str()), ("mesh1b:screen", false, "AAAA"));
+        let s = r#"{"cameras":[{"id":"c","name":"Cam"}],"screens":[{"id":"1","name":"One","kind":"screen","thumbnail":""}]}"#;
+        let Some(Event::VideoSources { cameras, screens }) = line_event(&line("meshVideoSources", s)) else {
+            panic!()
+        };
+        assert_eq!((cameras.len(), screens[0].kind.as_str()), (1, "screen"));
+    }
+
     #[test]
     fn call_events() {
         let c = r#"{"state":"live","id":"ab","with":"mesh1b","caller":true,"muted":false,"deafened":false,"speaking":["mesh1b"],"outcome":null,"space":"s","channel":"c","people":["mesh1a","mesh1b"]}"#;
