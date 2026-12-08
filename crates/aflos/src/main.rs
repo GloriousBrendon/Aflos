@@ -312,6 +312,10 @@ struct Session {
     home_filter: Option<Network>,
     /// The emoji picker is open under the composer.
     emoji_open: bool,
+    /// An integration chat's custom emoji and stickers for the picker, and
+    /// what's typed in its search.
+    picks: Option<Picks>,
+    pick_query: String,
     /// A file chosen in the composer, waiting to send (with the draft as caption).
     pending_attachment: Option<Attachment>,
     /// More files dropped at once, sent after it (without a caption).
@@ -400,6 +404,43 @@ fn draft(session: &Session) -> String {
 
 fn focus_composer() -> Task<Message> {
     iced::widget::operation::focus(iced::widget::Id::new(COMPOSER_INPUT))
+}
+
+/// An integration chat's custom emoji and stickers ([`aflos_integration::Event::Emojis`]).
+#[derive(Debug, Clone)]
+struct Picks {
+    network: Network,
+    chat: String,
+    emoji: Vec<aflos_integration::Pickable>,
+    stickers: Vec<aflos_integration::Pickable>,
+}
+
+impl Picks {
+    /// What the picker shows for `query` (a name's part): 64 emoji, 16 stickers.
+    fn shown<'a>(&'a self, query: &str) -> (Vec<&'a aflos_integration::Pickable>, Vec<&'a aflos_integration::Pickable>) {
+        let q = query.trim().to_lowercase();
+        let hit = |x: &&aflos_integration::Pickable| q.is_empty() || x.name.to_lowercase().contains(&q);
+        (self.emoji.iter().filter(hit).take(64).collect(), self.stickers.iter().filter(hit).take(16).collect())
+    }
+
+    /// Asks for the pictures of what's shown.
+    fn fetch(&self, query: &str, images: &mut HashMap<String, Option<iced::widget::image::Handle>>, clients: &Clients) {
+        let (emoji, stickers) = self.shown(query);
+        for x in emoji.into_iter().chain(stickers) {
+            let url = integrations::chats::url(self.network, aflos_integration::FetchForm::Original, &x.key);
+            if !images.contains_key(&url) {
+                match cache::get(cache::Kind::Media, &url) {
+                    Some(bytes) => {
+                        images.insert(url, Some(iced::widget::image::Handle::from_bytes(bytes)));
+                    }
+                    None => {
+                        images.insert(url.clone(), None);
+                        clients.fetch_media(&url);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A small curated set for the composer's emoji picker; expand if it's missed.
@@ -511,6 +552,8 @@ impl Session {
             folders_closed: Vec::new(),
             home_filter: None,
             emoji_open: false,
+            picks: None,
+            pick_query: String::new(),
             pending_attachment: None,
             queued_attachments: Vec::new(),
             paste_tip: false,
@@ -1182,6 +1225,12 @@ enum Message {
     Noop,
     ToggleEmoji,
     InsertEmoji(&'static str),
+    /// A custom emoji's token, into the draft.
+    InsertText(String),
+    /// The picker's search.
+    PickQuery(String),
+    /// Send a sticker (its id) to the open integration chat.
+    SendSticker(String),
     /// Open the native file picker for an attachment.
     PickAttachment,
     /// The picker finished (None if cancelled or unreadable).
@@ -2172,6 +2221,46 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::ToggleEmoji => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.emoji_open = !session.emoji_open;
+                // An integration chat's own emoji and stickers, asked for each time it opens.
+                if session.emoji_open
+                    && let Some((network, chat)) = session.int_history.chat.clone()
+                {
+                    let can = state.integrations.by_network(network).and_then(|(_, l)| l.hello.as_ref()).is_some_and(|x| x.supports.actions.contains(&aflos_integration::Action::Emojis));
+                    if session.picks.as_ref().is_some_and(|x| x.network != network || x.chat != chat) {
+                        session.picks = None;
+                    }
+                    if can {
+                        state.integrations.send(network, aflos_integration::Cmd::Emojis { chat });
+                    }
+                } else if session.int_history.chat.is_none() {
+                    session.picks = None;
+                }
+            }
+            Task::none()
+        }
+        Message::InsertText(token) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.message_draft.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                session.message_draft.perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(token))));
+            }
+            iced::widget::operation::focus(iced::widget::Id::new(COMPOSER_INPUT))
+        }
+        Message::PickQuery(query) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.pick_query = query;
+                if let Some(picks) = &session.picks {
+                    let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
+                    picks.fetch(&session.pick_query, &mut session.images, &clients);
+                }
+            }
+            Task::none()
+        }
+        Message::SendSticker(sticker) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(picks) = &session.picks
+            {
+                state.integrations.send(picks.network, aflos_integration::Cmd::SendSticker { chat: picks.chat.clone(), sticker });
+                session.emoji_open = false;
             }
             Task::none()
         }
@@ -5804,7 +5893,7 @@ fn composer<'a>(
     // iced would make it a new input, and the focus would be lost.
     let mut outer = column![].spacing(6);
     if session.emoji_open {
-        outer = outer.push(emoji_picker(p, l));
+        outer = outer.push(emoji_picker(session, p, l));
     }
     if session.paste_tip && session.pending_attachment.is_none() {
         outer = outer.push(
@@ -5904,11 +5993,59 @@ fn composer<'a>(
 }
 
 /// The emoji picker shown under the composer: a grid of [`EMOJI`]; clicking
-/// one appends it to the draft and keeps the picker open.
-fn emoji_picker<'a>(p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+/// one appends it to the draft and keeps the picker open. In an integration
+/// chat, its own emoji and stickers under them (a sticker sends at once).
+fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     const PER_ROW: usize = 8;
     let (fill, edge, radius) = (p.background(), p.border_ctrl(), l.control_radius() + 2.0);
     let mut grid = column![].spacing(2);
+    if let Some(picks) = &session.picks {
+        grid = grid.push(
+            text_input("Search emoji and stickers", &session.pick_query)
+                .on_input(Message::PickQuery)
+                .size(13)
+                .padding([4, 8])
+                .width(Length::Fixed(300.0)),
+        );
+        let (emoji, stickers) = picks.shown(&session.pick_query);
+        let picture = |x: &'a aflos_integration::Pickable, side: f32| -> Element<'a, Message> {
+            let url = integrations::chats::url(picks.network, aflos_integration::FetchForm::Original, &x.key);
+            let face: Element<'a, Message> = match drawn_image(session, &url) {
+                Some(image) => image.width(side).height(side).content_fit(iced::ContentFit::Contain).opacity(if x.usable { 1.0_f32 } else { 0.35 }).into(),
+                None => container(ui::mono(&x.name, 9.0, p.text_muted())).width(side).height(side).into(),
+            };
+            Element::from(iced::widget::tooltip(face, ui::mono(&x.name, 11.0, p.text()), iced::widget::tooltip::Position::Top))
+        };
+        let mut section = None;
+        let mut line = row![].spacing(2);
+        let mut count = 0;
+        for x in emoji {
+            if section != Some(&x.section) || count == PER_ROW {
+                if count > 0 {
+                    grid = grid.push(std::mem::replace(&mut line, row![].spacing(2)));
+                }
+                if section != Some(&x.section) && !x.section.is_empty() {
+                    grid = grid.push(ui::mono(&x.section, 10.0, p.text_muted()));
+                }
+                section = Some(&x.section);
+                count = 0;
+            }
+            line = line.push(button(picture(x, 24.0)).on_press_maybe(x.usable.then(|| Message::InsertText(format!("{} ", x.id)))).padding(4).style(flat_button_style(p)));
+            count += 1;
+        }
+        if count > 0 {
+            grid = grid.push(line);
+        }
+        if !stickers.is_empty() {
+            grid = grid.push(ui::mono("Stickers", 10.0, p.text_muted()));
+            let mut line = row![].spacing(4);
+            for x in stickers {
+                line = line.push(button(picture(x, 64.0)).on_press_maybe(x.usable.then(|| Message::SendSticker(x.id.clone()))).padding(2).style(flat_button_style(p)));
+            }
+            grid = grid.push(line.wrap());
+        }
+        grid = grid.push(ui::mono("Everyday", 10.0, p.text_muted()));
+    }
     for chunk in EMOJI.chunks(PER_ROW) {
         let mut line = row![].spacing(2);
         for emoji in chunk {
@@ -5921,7 +6058,8 @@ fn emoji_picker<'a>(p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Mes
         }
         grid = grid.push(line);
     }
-    container(grid)
+    container(scrollable(grid).height(Length::Shrink))
+        .max_height(320.0)
         .padding(6)
         .style(move |_| container::Style {
             background: Some(fill.into()),
