@@ -131,6 +131,7 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Pins { chat: s("c1") },
         Cmd::Pin { chat: s("c1"), message: s("m1"), on: true },
         Cmd::Vote { chat: s("c1"), message: s("m1"), answers: vec![s("1")] },
+        Cmd::SendVoice { chat: s("c1"), path: "/tmp/v.ogg".into(), duration_ms: 1500, waveform: vec![0, 128, 255] },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -638,9 +639,10 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Pins { .. } => 48,
         Cmd::Pin { .. } => 49,
         Cmd::Vote { .. } => 50,
+        Cmd::SendVoice { .. } => 51,
     }
 }
-const CMD_VARIANTS: usize = 51;
+const CMD_VARIANTS: usize = 52;
 
 fn event_variant(e: &Event) -> usize {
     match e {

@@ -9,8 +9,10 @@ mod session;
 mod spaces;
 mod timeline;
 mod verification;
+mod voice_note;
 
 pub use audio::{PlaybackHandle, SAMPLE_RATE, start_playback, time_stretch};
+pub use voice_note::{Recorder, VoiceNote};
 pub use bridge::{BridgedIds, Network, user_network};
 pub use call::CallEngine;
 pub use contacts::PendingContact;

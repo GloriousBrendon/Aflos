@@ -250,6 +250,16 @@ pub enum Cmd {
         #[serde(default)]
         everywhere: bool,
     },
+    /// Sends a voice note: an Ogg Opus file Aflos recorded, in the
+    /// integration's files folder like [`Cmd::SendFile`]'s, with its length
+    /// and loudness (up to 256 values, 0-255) to draw.
+    SendVoice {
+        chat: String,
+        path: std::path::PathBuf,
+        duration_ms: u64,
+        #[serde(default)]
+        waveform: Vec<u8>,
+    },
     /// Our vote in a message's poll: every answer we pick (none takes the
     /// vote back).
     Vote {
@@ -730,6 +740,7 @@ pub enum Action {
     FindMessages,
     Pins,
     Vote,
+    VoiceNotes,
 }
 
 /// What its calls can do.
