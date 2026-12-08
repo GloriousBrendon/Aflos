@@ -156,6 +156,77 @@ const PREVIEW_MAX_SIDE: u32 = 640;
 /// wide); past it, it's shown in its folder instead.
 const FULL_MAX_SIDE: u32 = 10_000;
 
+/// The open Aflos chat's messages, page by page (newest last).
+#[derive(Debug, Default)]
+pub(crate) struct Pages {
+    chat: String,
+    /// Pages before the newest, already joined, oldest first.
+    older: Vec<mesh::DmMessage>,
+    newest: Vec<mesh::DmMessage>,
+    /// Whether there's more before what's shown.
+    more: bool,
+    /// The page asked for: before this message (its id and time).
+    asked: Option<(String, u64)>,
+}
+
+impl Pages {
+    /// A page in; everything to show out.
+    pub(crate) fn take(&mut self, page: mesh::Page) -> mesh::Page {
+        if self.chat != page.id {
+            *self = Self { chat: page.id.clone(), ..Self::default() };
+        }
+        let older = self.asked.as_ref().is_some_and(|(id, at)| {
+            !page.events.iter().any(|e| e.id == *id) && page.events.last().is_none_or(|e| e.time <= *at)
+        });
+        if older {
+            self.asked = None;
+            let mut events = page.events;
+            events.retain(|e| !self.older.iter().any(|o| o.id == e.id));
+            events.append(&mut self.older);
+            self.older = events;
+            self.more = page.more;
+        } else {
+            if self.older.is_empty() {
+                self.more = page.more;
+            }
+            self.newest = page.events;
+        }
+        let first = self.newest.first().map_or(u64::MAX, |m| m.time);
+        let mut events: Vec<mesh::DmMessage> = (self.older.iter())
+            .filter(|m| m.time <= first && !self.newest.iter().any(|n| n.id == m.id))
+            .cloned()
+            .collect();
+        events.extend(self.newest.iter().cloned());
+        mesh::Page { id: self.chat.clone(), events, more: self.more }
+    }
+
+    /// The oldest message shown, if there's more before it not yet asked for.
+    fn next(&mut self) -> Option<String> {
+        let oldest = self.older.first().or(self.newest.first())?;
+        if !self.more || self.asked.as_ref().is_some_and(|(id, _)| *id == oldest.id) {
+            return None;
+        }
+        self.asked = Some((oldest.id.clone(), oldest.time));
+        Some(oldest.id.clone())
+    }
+}
+
+/// Near the top of an Aflos chat: the page before the oldest message shown,
+/// once each (the engine pages its local store; nothing goes out).
+pub(crate) fn older(state: &mut App) {
+    let Some(node) = state.mesh.node.clone() else { return };
+    let Screen::LoggedIn(session) = &mut state.screen else { return };
+    let Some(chat) = session.web_chat.as_ref().filter(|c| c.network == Network::Mesh).map(|c| c.id.clone()) else { return };
+    if session.mesh_pages.chat != chat {
+        return;
+    }
+    let Some(before) = session.mesh_pages.next() else { return };
+    match mesh_spaces::split(&chat) {
+        Some((s, c)) => node.space_open(s, c, Some(&before)),
+        None => node.dm_open(&chat, Some(&before)),
+    }
+}
+
 /// Whether a picture's stated size, read from its header before anything
 /// decodes it, is at most `side` pixels each way. A picture is shown
 /// without a click, and its header is the sender's to write.
@@ -333,6 +404,12 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
             if open(state).as_deref() != Some(page.id.as_str()) {
                 return Task::none();
             }
+            // The newest page comes again on every change; an older one
+            // once, when scrolled up to. Both show, oldest first.
+            let page = match &mut state.screen {
+                Screen::LoggedIn(session) => session.mesh_pages.take(page),
+                _ => page,
+            };
             let me = state.mesh.my_id().unwrap_or_default();
             let space = mesh_spaces::space_of(&state.mesh, &page.id);
             let Rows {
@@ -513,6 +590,24 @@ mod tests {
             time: 1_794_428_384_000,
             sent: false,
         }
+    }
+
+    /// Scrolling up: an older page joins in front of the newest, which
+    /// keeps coming again on its own; a new chat starts over.
+    #[test]
+    fn older_pages_join_the_newest() {
+        let at = |id: &str, time: u64| mesh::DmMessage { time, ..message(id, "a", id) };
+        let page = |events: Vec<mesh::DmMessage>, more| mesh::Page { id: "c".into(), events, more };
+        let ids = |p: &mesh::Page| p.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let mut pages = Pages::default();
+        pages.take(page(vec![at("3", 3), at("4", 4)], true));
+        assert_eq!(pages.next().as_deref(), Some("3"));
+        assert_eq!(pages.next(), None, "asked once");
+        // The newest page again (a new message) before the older one comes.
+        assert_eq!(ids(&pages.take(page(vec![at("3", 3), at("4", 4), at("5", 5)], true))), ["3", "4", "5"]);
+        assert_eq!(ids(&pages.take(page(vec![at("1", 1), at("2", 2)], false))), ["1", "2", "3", "4", "5"]);
+        assert_eq!(pages.next(), None, "nothing more");
+        assert_eq!(ids(&pages.take(mesh::Page { id: "d".into(), events: vec![at("9", 9)], more: false })), ["9"]);
     }
 
     /// A page maps onto timeline rows: names, replies, reactions, a picture
