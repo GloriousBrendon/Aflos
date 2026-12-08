@@ -1,8 +1,11 @@
 ; Aflos's Windows installer (Inno Setup 6). Build with installer\build.ps1.
-; Per-user: no admin prompt, installs to %LOCALAPPDATA%\Programs\Aflos, and
-; leaves your accounts and chats (%APPDATA%\aflos, and %APPDATA%\mesh from
-; before the rename) alone on uninstall. Same AppId as Mesh's setup, so it
-; updates a Mesh install in place (in its old Programs\Mesh folder).
+; Per-user: no admin prompt, installs to %LOCALAPPDATA%\Programs\Aflos.
+; Uninstalling removes everything of Aflos's from the PC: the program, your
+; identity, accounts, chats and settings (%APPDATA%\aflos, and Mesh's
+; folders from before the rename), and the "keep unlocked" key in Credential
+; Manager. An update runs this setup over the old one, never the uninstaller,
+; so it keeps them. Same AppId as Mesh's setup, so it updates a Mesh install
+; in place (in its old Programs\Mesh folder).
 
 #define Root ".."
 ; What build.ps1 passes: the Mesh-Node checkout, the Rust target the
@@ -55,6 +58,7 @@ RestartApplications=no
 DisableWelcomePage=no
 
 [Messages]
+ConfirmUninstall=Remove %1 and everything it keeps on this PC?%n%nThat includes your Aflos identity, its chats and friends, your WhatsApp and Discord sign-ins, and your settings. An identity that no other device and no backup has is gone for good.
 WelcomeLabel2=This will install [name/ver] on your computer.%n%nAflos is for people 18 and over. By installing it, you confirm you are at least 18.
 
 [Tasks]
@@ -99,6 +103,18 @@ Filename: "{app}\Aflos.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Aflos.exe /IM mesh-node.exe /IM mesh-fx.exe"; Flags: runhidden; RunOnceId: "StopAflos"
+; "Keep unlocked" keys (mesh-identity's remember.rs): generic credentials named <random>.mesh-node.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""cmdkey /list | Select-String 'target=(\S+\.mesh-node)\s*$' | ForEach-Object {{ cmdkey /delete:$($_.Matches[0].Groups[1].Value) }"""; Flags: runhidden; RunOnceId: "ForgetKeys"
+
+[UninstallDelete]
+; Everything Aflos keeps: identity, accounts, chats, settings, cache; Mesh's
+; folders from before the rename; a downloaded update; what's left in {app}.
+Type: filesandordirs; Name: "{userappdata}\aflos"
+Type: filesandordirs; Name: "{userappdata}\aflos.migrating"
+Type: filesandordirs; Name: "{userappdata}\mesh"
+Type: filesandordirs; Name: "{localappdata}\mesh"
+Type: filesandordirs; Name: "{%TEMP}\aflos-update-*"
+Type: filesandordirs; Name: "{app}"
 
 [Code]
 // Restart Manager only closes programs whose files this setup replaces, and

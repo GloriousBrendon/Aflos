@@ -26,6 +26,7 @@ fn every_cmd() -> Vec<Cmd> {
             chat: Some(s("c1")),
         },
         Cmd::Open { chat: None },
+        Cmd::Away { on: true },
         Cmd::Send {
             chat: s("c1"),
             text: s("hi **there**"),
@@ -566,37 +567,38 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::SignInCode { .. } => 4,
         Cmd::SignOut => 5,
         Cmd::Open { .. } => 6,
-        Cmd::Send { .. } => 7,
-        Cmd::SendFile { .. } => 8,
-        Cmd::React { .. } => 9,
-        Cmd::Edit { .. } => 10,
-        Cmd::Delete { .. } => 11,
-        Cmd::Forward { .. } => 12,
-        Cmd::Typing { .. } => 13,
-        Cmd::Fetch { .. } => 14,
-        Cmd::Search { .. } => 15,
-        Cmd::StartChat { .. } => 16,
-        Cmd::Archive { .. } => 17,
-        Cmd::DeleteChat { .. } => 18,
-        Cmd::JoinByLink { .. } => 19,
-        Cmd::Members { .. } => 20,
-        Cmd::CallStart { .. } => 21,
-        Cmd::CallAccept { .. } => 22,
-        Cmd::CallDecline => 23,
-        Cmd::CallEnd => 24,
-        Cmd::Join { .. } => 25,
-        Cmd::Leave => 26,
-        Cmd::Mute { .. } => 27,
-        Cmd::Deafen { .. } => 28,
-        Cmd::Camera { .. } => 29,
-        Cmd::Screen { .. } => 30,
-        Cmd::Sources => 31,
-        Cmd::Watch { .. } => 32,
-        Cmd::AudioDevices { .. } => 33,
-        Cmd::Setting { .. } => 34,
+        Cmd::Away { .. } => 7,
+        Cmd::Send { .. } => 8,
+        Cmd::SendFile { .. } => 9,
+        Cmd::React { .. } => 10,
+        Cmd::Edit { .. } => 11,
+        Cmd::Delete { .. } => 12,
+        Cmd::Forward { .. } => 13,
+        Cmd::Typing { .. } => 14,
+        Cmd::Fetch { .. } => 15,
+        Cmd::Search { .. } => 16,
+        Cmd::StartChat { .. } => 17,
+        Cmd::Archive { .. } => 18,
+        Cmd::DeleteChat { .. } => 19,
+        Cmd::JoinByLink { .. } => 20,
+        Cmd::Members { .. } => 21,
+        Cmd::CallStart { .. } => 22,
+        Cmd::CallAccept { .. } => 23,
+        Cmd::CallDecline => 24,
+        Cmd::CallEnd => 25,
+        Cmd::Join { .. } => 26,
+        Cmd::Leave => 27,
+        Cmd::Mute { .. } => 28,
+        Cmd::Deafen { .. } => 29,
+        Cmd::Camera { .. } => 30,
+        Cmd::Screen { .. } => 31,
+        Cmd::Sources => 32,
+        Cmd::Watch { .. } => 33,
+        Cmd::AudioDevices { .. } => 34,
+        Cmd::Setting { .. } => 35,
     }
 }
-const CMD_VARIANTS: usize = 35;
+const CMD_VARIANTS: usize = 36;
 
 fn event_variant(e: &Event) -> usize {
     match e {
@@ -643,4 +645,16 @@ fn the_round_trip_lists_have_every_variant() {
             .filter(|i| !events.contains(i))
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn files_aflos_hands_over_keep_their_names() {
+    assert_eq!(
+        sent_name(std::path::Path::new("/f/out-1234-0-holiday photo.jpg")),
+        "holiday photo.jpg"
+    );
+    assert_eq!(sent_name(std::path::Path::new("/f/out-1234-2-a-b-c.pdf")), "a-b-c.pdf");
+    assert_eq!(sent_name(std::path::Path::new("/f/plain.png")), "plain.png");
+    assert_eq!(mime_of("x.JPG"), "image/jpeg");
+    assert_eq!(mime_of("x.bin"), "application/octet-stream");
 }
