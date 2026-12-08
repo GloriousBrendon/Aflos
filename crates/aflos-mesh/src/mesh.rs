@@ -932,10 +932,12 @@ impl Node {
     pub fn dm_group_rename(&self, group: &str, name: &str) {
         self.call("dmGroupRename", &[group, name]);
     }
-    /// Sends the file at `path`, with an optional picture preview file;
-    /// answers with `DmMessages` or `Error` (`too-long` past 100 MB).
-    pub fn dm_send_file(&self, chat: &str, path: &str, preview: Option<&str>) {
-        self.call("dmSendFile", &[chat, path, preview.unwrap_or("")]);
+    /// Sends the file at `path`, with an optional picture preview file and
+    /// kind (`voice; ms=…`, `sticker`: the type's parameters, shown as a
+    /// plain file by versions that don't know it); answers with
+    /// `DmMessages` or `Error` (`too-long` past 100 MB).
+    pub fn dm_send_file(&self, chat: &str, path: &str, preview: Option<&str>, kind: Option<&str>) {
+        self.call("dmSendFile", &[chat, path, preview.unwrap_or(""), kind.unwrap_or("")]);
     }
     /// Pins or unpins a message (SPEC-pins); answers with `DmMessages`.
     pub fn dm_pin(&self, message: &str, on: bool) {
@@ -1038,10 +1040,11 @@ impl Node {
     pub fn space_typing(&self, space: &str, channel: &str) {
         self.call("spaceTyping", &[space, channel]);
     }
-    /// Posts the file at `path`, with an optional picture preview file;
-    /// answers with `SpaceMessages` or `Error` (`too-long` past 100 MB).
-    pub fn space_send_file(&self, space: &str, channel: &str, path: &str, preview: Option<&str>) {
-        self.call("spaceSendFile", &[space, channel, path, preview.unwrap_or("")]);
+    /// Posts the file at `path`, with an optional picture preview file and
+    /// kind (as `dm_send_file`); answers with `SpaceMessages` or `Error`
+    /// (`too-long` past 100 MB).
+    pub fn space_send_file(&self, space: &str, channel: &str, path: &str, preview: Option<&str>, kind: Option<&str>) {
+        self.call("spaceSendFile", &[space, channel, path, preview.unwrap_or(""), kind.unwrap_or("")]);
     }
     /// A Space's other commands, with `mesh-node`'s arguments: `spaceCreate`,
     /// `spaceAdd`, `spaceLeave`, `spaceKick`, `spaceBan`, `spaceUnban`,
