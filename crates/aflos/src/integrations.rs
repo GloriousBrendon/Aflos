@@ -119,6 +119,25 @@ pub(crate) struct Integrations {
     pub rescue_open: bool,
     /// Say once that WhatsApp and Discord are no longer built in (spec M1).
     pub moved: bool,
+    /// People's volumes for us, and whether they're muted for us, by
+    /// [`volume_key`]: kept in config.toml, sent to each after its hello.
+    pub volumes: BTreeMap<String, (u32, bool)>,
+}
+
+/// Where someone's volume is kept: the integration's id, their id there,
+/// and their voice or their stream.
+pub(crate) fn volume_key(id: &str, who: &str, stream: bool) -> String {
+    format!("{id}/{who}/{}", if stream { "stream" } else { "voice" })
+}
+
+impl Integrations {
+    /// Sends someone's volume (0 while they're muted for us).
+    pub fn send_volume(&self, network: Network, who: &str, stream: bool) {
+        let Some(id) = self.id_of(network) else { return };
+        let (percent, muted) = self.volumes.get(&volume_key(id, who, stream)).copied().unwrap_or((100, false));
+        let percent = if muted { 0 } else { percent };
+        self.send(network, Cmd::PersonVolume { who: who.to_owned(), percent, stream });
+    }
 }
 
 impl Integrations {
@@ -383,6 +402,15 @@ impl Integrations {
                     back.tile.icon_svg.clone().into_bytes(),
                 ));
                 live.trouble = None;
+                // Everyone's volume for us, before any call.
+                if let (Some(handle), true) = (&live.handle, back.supports.actions.contains(&aflos_integration::Action::PersonVolume)) {
+                    let prefix = format!("{id}/");
+                    for (key, (percent, muted)) in self.volumes.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)) {
+                        let Some((who, kind)) = key[prefix.len()..].rsplit_once('/') else { continue };
+                        let percent = if *muted { 0 } else { *percent };
+                        handle.send(Cmd::PersonVolume { who: who.to_owned(), percent, stream: kind == "stream" });
+                    }
+                }
                 live.hello = Some(back);
             }
             Update::Report(Report::Restarting { why, .. }) => {

@@ -221,6 +221,15 @@ pub enum Cmd {
         stream: String,
         on: bool,
     },
+    /// How loud someone is for us, in percent (100 as sent, 0 muted, up
+    /// to 200): their voice, or with `stream` their stream's sound. Aflos
+    /// sends each one after hello and whenever it changes.
+    PersonVolume {
+        who: String,
+        percent: u32,
+        #[serde(default)]
+        stream: bool,
+    },
     /// The microphone and speakers the person chose in Aflos.
     AudioDevices {
         input: Option<String>,
@@ -435,6 +444,8 @@ pub enum Action {
     DeleteChat,
     JoinByLink,
     Members,
+    /// Someone's volume and local mute in calls ([`Cmd::PersonVolume`]).
+    PersonVolume,
 }
 
 /// What its calls can do.

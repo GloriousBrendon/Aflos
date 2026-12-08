@@ -110,6 +110,7 @@ each.
 | Notifications | (the `notifications` permission) | | `notify` |
 | Calls | `calls`: `{"video": …, "screen": …}` | `call_start`, `call_accept`, `call_end`, `mute`, `camera`, `screen`, … | `call`, `video` frames (JPEG, base64) |
 | Voice rooms | `calls`: `{"voice_rooms": true, "streams": …}` | `join`, `leave`, `deafen`, `watch` | `voice` |
+| Someone's volume | `person_volume` | `person_volume` (`who`, `percent` 0 to 200, `stream`), after hello and on every change | nothing: apply it to their voice (or stream) before mixing |
 | Settings page | `settings`: switches, choices, text | `setting` | |
 
 A few blocks need more than the table says:
