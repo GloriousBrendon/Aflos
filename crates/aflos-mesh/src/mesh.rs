@@ -754,6 +754,11 @@ impl Node {
     pub fn remove_identity(&self, password: &str) {
         self.call("idRemove", &[password]);
     }
+    /// Deletes this device's copy of a locked identity, with no password
+    /// (for someone locked out); answers like `remove_identity`.
+    pub fn forget_identity(&self) {
+        self.call("idForget", &[]);
+    }
     /// Removes one of our other linked devices by its key; answers with `Identity`.
     pub fn remove_device(&self, key: &str) {
         self.call("deviceRemove", &[key]);

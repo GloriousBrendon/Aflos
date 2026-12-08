@@ -275,7 +275,15 @@ pub(crate) fn update(state: &mut App, id: String, update: Update) -> Task<Messag
         _ => Task::none(),
     };
     let new_chats = matches!(update, Update::Report(Report::Event(Event::Chats(_))));
+    let ready = matches!(update, Update::Report(Report::Ready(_)));
     state.integrations.apply(id.clone(), update);
+    // Started while Aflos is in the background: it holds read marks too.
+    if ready
+        && !state.window_focused
+        && let Some(handle) = state.integrations.live.get(&id).and_then(|l| l.handle.as_ref())
+    {
+        handle.send(Cmd::Away { on: true });
+    }
     sync_session(state);
     if new_chats && let Some(network) = network {
         load_pictures(state, network);

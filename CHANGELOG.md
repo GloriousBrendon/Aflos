@@ -15,6 +15,39 @@
   names it and offers to remove it, also from the sign-in screen.
 - The `discord_native_wrapper` setting is gone with the Discord helper.
 
+## 0.6.7
+
+- Signing in to Discord shows its QR code under the email and password
+  form, for when Discord wants a captcha for the password. Scan it with
+  the Discord app on your phone.
+- If Discord refuses a scanned code, Aflos says why instead of quietly
+  showing a new one.
+
+## 0.6.6
+
+- With Aflos in the background, the open WhatsApp chat keeps showing new
+  messages. They stay unread (no blue ticks) and you show offline until
+  you're back, as before.
+- The background animation keeps running while Aflos isn't in front. It
+  still pauses while the window is minimised or being dragged.
+- Unlocking says which username it wants: your identity's, the same on
+  all your devices, not the name you gave a linked device. Linking says
+  so too when you pick that device's password.
+- Locked out of a device? The unlock screen has **Start over on this
+  device**: it deletes the identity from that device with no password, so
+  you can link it again or make a new one.
+- Uninstalling removes everything Aflos keeps on the device: your
+  identity, accounts, chats and settings, not only the program. Updates
+  keep them. On Linux that's `install-linux.sh --uninstall`.
+- Releases no longer carry copies under Mesh's old name. Mesh 0.3.1
+  can't update itself any more: install Aflos over it by hand.
+
+## 0.6.5
+
+- Discord chats take files: pick, paste or drop a file and it sends,
+  with what you typed as its message. Discord's own size limit applies
+  (10 MB without Nitro); a file over it says so.
+
 ## 0.6.4
 
 - Your picture at the bottom left is the one you saved in your Aflos

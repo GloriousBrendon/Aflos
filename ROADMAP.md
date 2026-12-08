@@ -73,8 +73,7 @@ What a stranger needs to install it, use it daily and not hit a wall.
   every install and update; PLAN-packaging Tasks 1 and 4 to 7 (static C
   runtime, a clean machine, an update in Windows Sandbox); the AUR package
   `aflos-chat` published; an AppImage or Flatpak; a Linux upgrade over a
-  Mesh install and X11 window grouping checked; the old Mesh-named release
-  files dropped once nobody runs 0.3.1.
+  Mesh install and X11 window grouping checked.
 - **A contributor licence agreement (CLA)**, so commercial licences (R2 b)
   stay possible while others contribute.
 - **Docs that match the code:** PLAN-mailbox's built tasks ticked.

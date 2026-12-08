@@ -685,10 +685,10 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Whether the background animates: on, and the window open, in front and
+/// Whether the background animates: on, and the window open and
 /// not being dragged. It's drawn (still) either way.
 fn rain_running(state: &App) -> bool {
-    state.extras.digital_rain && state.window_focused && !state.minimized && !state.moving
+    state.extras.digital_rain && !state.minimized && !state.moving
 }
 
 /// The clipboard's image (a screenshot, say) as a PNG attachment.
@@ -2088,18 +2088,10 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::WindowFocused(focused) => {
             state.window_focused = focused;
-            // Away from Aflos, an integration's chat closes, so new messages stay
-            // unread (read marks only once you look); back, it opens (and reads) again.
-            if let Screen::LoggedIn(session) = &state.screen
-                && let Some(chat) = session
-                    .web_chat
-                    .as_ref()
-                    .filter(|c| matches!(c.network, Network::Integration(_)))
-            {
-                let open = aflos_integration::Cmd::Open {
-                    chat: focused.then(|| chat.id.clone()),
-                };
-                state.integrations.send(chat.network, open);
+            // Away from Aflos, integrations show us offline and new messages stay
+            // unread (read marks only once you look), but the open chat still shows them.
+            for (_, live, _) in state.integrations.ready() {
+                live.handle.as_ref().map(|h| h.send(aflos_integration::Cmd::Away { on: !focused }));
             }
             // Push-to-talk only while Aflos is focused: leaving lets go.
             if !focused {
@@ -3847,7 +3839,7 @@ fn subscription(state: &App) -> Subscription<Message> {
             Subscription::none()
         },
         // Drive the animated background at ~15 fps, on every screen alike:
-        // only while it's on and the window is in front, shown and not
+        // only while it's on and the window is shown and not
         // being dragged (`rain_running`). Well under any display's rate.
         if rain_running(state) {
             iced::time::every(std::time::Duration::from_millis(66)).map(|_| Message::Tick)
