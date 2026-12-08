@@ -215,6 +215,10 @@ pub(crate) fn marks(
 
 /// What an event changes on screen, beyond what `Integrations::apply` keeps.
 pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task<Message> {
+    // The answer to an `away` hint: nothing to show either way.
+    if state.integrations.live_mut(network).is_some_and(|l| l.away_answer(event)) {
+        return Task::none();
+    }
     super::calls::on_event(state, network, event);
     let name = network.spec().name;
     match event {

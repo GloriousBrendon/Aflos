@@ -2090,8 +2090,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             state.window_focused = focused;
             // Away from Aflos, integrations show us offline and new messages stay
             // unread (read marks only once you look), but the open chat still shows them.
-            for (_, live, _) in state.integrations.ready() {
-                live.handle.as_ref().map(|h| h.send(aflos_integration::Cmd::Away { on: !focused }));
+            for live in state.integrations.live.values_mut().filter(|l| l.network.is_some()) {
+                integrations::send_away(live, !focused);
             }
             // Push-to-talk only while Aflos is focused: leaving lets go.
             if !focused {
