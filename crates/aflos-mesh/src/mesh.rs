@@ -65,6 +65,8 @@ pub enum Event {
     /// A page of an open channel, newest last (`Node::space_open`); comes
     /// again while it's open when it changes.
     SpaceMessages(SpacePage),
+    /// A chat's pinned messages (`Node::dm_pins`, `Node::space_pins`).
+    Pins(Pins),
     /// The reports this device holds for a Space it owns (P11).
     SpaceReports(SpaceReports),
     /// A new post by someone else in a channel.
@@ -282,6 +284,22 @@ pub struct DmMessage {
     pub time: u64,
     /// Ours, and taken by another device; false while "sending".
     pub sent: bool,
+    /// Pinned (SPEC-pins).
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// A `meshPins`: a chat's or channel's pinned messages, newest first.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Pins {
+    /// A DM's or group's chat ID; a channel's is `space` and `channel`.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub space: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    pub events: Vec<DmMessage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -862,6 +880,23 @@ impl Node {
     pub fn dm_send_file(&self, chat: &str, path: &str, preview: Option<&str>, kind: Option<&str>) {
         self.call("dmSendFile", &[chat, path, preview.unwrap_or(""), kind.unwrap_or("")]);
     }
+    /// Pins or unpins a message (SPEC-pins); answers with `DmMessages`.
+    pub fn dm_pin(&self, message: &str, on: bool) {
+        self.call("dmPin", &[message, if on { "true" } else { "false" }]);
+    }
+    /// A chat's pinned messages, from this device's store; answers with `Pins`.
+    pub fn dm_pins(&self, chat: &str) {
+        self.call("dmPins", &[chat]);
+    }
+    /// Pins or unpins a line, as the owner or an admin; answers with
+    /// `SpaceMessages`, or `Error` (`not-allowed`).
+    pub fn space_pin(&self, space: &str, channel: &str, message: &str, on: bool) {
+        self.call("spacePin", &[space, channel, message, if on { "true" } else { "false" }]);
+    }
+    /// A channel's pinned lines; answers with `Pins`.
+    pub fn space_pins(&self, space: &str, channel: &str) {
+        self.call("spacePins", &[space, channel]);
+    }
     /// Gets a message's file (`index` among its attachments); answers with
     /// `DmFile`, or `Error` (`unavailable`: nobody connected has it).
     pub fn dm_fetch(&self, chat: &str, message: &str, index: usize) {
@@ -1193,6 +1228,7 @@ fn line_event(line: &str) -> Option<Event> {
             serde_json::from_str::<Spaces>(payload).ok().map(|s| Event::Spaces(s.spaces))
         }
         "meshSpaceMessages" => serde_json::from_str(payload).ok().map(Event::SpaceMessages),
+        "meshPins" => serde_json::from_str(payload).ok().map(Event::Pins),
         "meshSpaceReports" => serde_json::from_str(payload).ok().map(Event::SpaceReports),
         "meshCall" => serde_json::from_str(payload).ok().map(Event::Call),
         "meshVideo" => {

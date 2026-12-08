@@ -55,6 +55,25 @@ pub(crate) fn send_file(node: &mesh::Node, chat: &str, path: &str, preview: Opti
         None => node.dm_send_file(chat, path, preview, kind),
     }
 }
+/// Pins or unpins a message, then asks for the pins again (SPEC-pins).
+pub(crate) fn pin(node: &mesh::Node, chat: &str, message: &str, on: bool) {
+    match split(chat) {
+        Some((s, c)) => node.space_pin(s, c, message, on),
+        None => node.dm_pin(message, on),
+    }
+    pins(node, chat);
+}
+pub(crate) fn pins(node: &mesh::Node, chat: &str) {
+    match split(chat) {
+        Some((s, c)) => node.space_pins(s, c),
+        None => node.dm_pins(chat),
+    }
+}
+/// Whether we may pin here: anyone in a chat, the owner or an admin in a
+/// Space (SPEC-pins PN3).
+pub(crate) fn may_pin(mesh: &mesh_ui::Mesh, chat: &str) -> bool {
+    split(chat).is_none() || space_of(mesh, chat).is_some_and(|s| matches!(s.role.as_deref(), Some("owner" | "admin")))
+}
 pub(crate) fn fetch(node: &mesh::Node, chat: &str, message: &str, index: usize) {
     match split(chat) {
         Some((s, c)) => node.space_fetch(s, c, message, index),

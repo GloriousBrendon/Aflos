@@ -349,6 +349,17 @@ pub(crate) fn chat_actions<'a>(
     p: &'a theme::Palette,
 ) -> Vec<Element<'a, Message>> {
     let network = channel.network;
+    let flat_mesh = |label: &'static str, press: Message| -> Element<'a, Message> {
+        iced::widget::button(iced::widget::text(label).size(12).color(p.text()))
+            .on_press(press)
+            .padding([4, 10])
+            .style(crate::flat_button_style(p))
+            .into()
+    };
+    // An Aflos chat's panes: its pins.
+    if network == Network::Mesh {
+        return vec![flat_mesh("Pins", Message::PinsOpen)];
+    }
     let Some((_, live)) = state.integrations.by_network(network) else {
         return Vec::new();
     };
