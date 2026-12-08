@@ -5,7 +5,7 @@
 //! `meshVoice`. No ID or name is logged.
 
 use super::*;
-use iced::widget::row;
+use iced::widget::{column, row};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Msg {
@@ -35,7 +35,20 @@ pub(crate) enum Msg {
     /// One person's volume moved (their ID, percent); let go: save it.
     PersonVolume(String, u32),
     PersonVolumeSaved,
+    /// Our camera on or off (SPEC-video).
+    Camera,
+    /// Share (opening the picker) or stop sharing.
+    Screen,
+    SharePick(String),
+    ShareCancel,
+    /// The picker's frame rate: 15 or 30.
+    ShareFps(u32),
+    /// Watch someone's `camera` or `screen` (their ID), or stop.
+    Watch(String, String, bool),
 }
+
+/// Aflos call tiles' ids in `App::video` start with this.
+pub(crate) const TILE: &str = "mesh-";
 
 /// The engine's push-to-talk mode for what's set and held.
 fn ptt_mode(mesh: &mesh_ui::Mesh) -> &'static str {
@@ -143,8 +156,105 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
             let volumes = state.mesh.person_volumes.clone();
             persist(|c| c.person_volumes = volumes);
         }
+        Msg::Camera => {
+            let on = !call.is_some_and(|c| c.camera);
+            node.call_camera(on, "");
+        }
+        Msg::Screen => {
+            if call.is_some_and(|c| c.screen) {
+                node.call_screen(None, 0);
+            } else {
+                state.mesh.share = Some(Vec::new());
+                node.video_sources();
+            }
+        }
+        Msg::SharePick(source) => {
+            state.mesh.share = None;
+            node.call_screen(Some(&source), share_fps(&state.mesh));
+        }
+        Msg::ShareCancel => state.mesh.share = None,
+        Msg::ShareFps(fps) => state.mesh.share_fps = fps,
+        Msg::Watch(who, track, on) => {
+            node.call_watch(&who, &track, on);
+            if !on {
+                state.video.remove(&tile_id(&who, &track));
+            }
+        }
     }
     Task::none()
+}
+
+/// Whether the call's video fills the chat pane (the tiles' own toggle).
+pub(crate) fn big(state: &App) -> bool {
+    state.video_big && state.video.keys().any(|id| id.starts_with(TILE))
+}
+
+/// The frame rate a screen share goes at: 15 unless 30 was picked (V6).
+fn share_fps(mesh: &mesh_ui::Mesh) -> u32 {
+    if mesh.share_fps == 30 { 30 } else { 15 }
+}
+
+/// A watched track's tile id: `mesh-<id>`, or `mesh-<id>:screen`.
+fn tile_id(who: &str, track: &str) -> String {
+    if track == "screen" {
+        format!("{TILE}{who}:screen")
+    } else {
+        format!("{TILE}{who}")
+    }
+}
+
+/// A `meshVideo`, `meshVideoEnded` or `meshVideoSources`.
+pub(crate) fn video_event(state: &mut App, event: mesh::Event) {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    match event {
+        mesh::Event::Video { track, local, jpeg } => {
+            let Some(frame) = (b64.decode(jpeg).ok())
+                .and_then(|b| image::load_from_memory_with_format(&b, image::ImageFormat::Jpeg).ok())
+                .map(|i| i.into_rgba8())
+            else {
+                return;
+            };
+            let (w, h) = frame.dimensions();
+            let label = tile_label(state, &track);
+            let tile = VideoTile {
+                frame: iced::widget::image::Handle::from_rgba(w, h, frame.into_raw()),
+                local,
+                at: std::time::Instant::now(),
+                label,
+            };
+            state.video.insert(format!("{TILE}{track}"), tile);
+        }
+        mesh::Event::VideoEnded { track } => drop(state.video.remove(&format!("{TILE}{track}"))),
+        mesh::Event::VideoSources { screens, .. } => {
+            if state.mesh.share.is_some() {
+                let choices = screens.iter().map(|s| ShareChoice {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    screen: s.kind == "screen",
+                    thumbnail: b64.decode(&s.thumbnail).ok().map(iced::widget::image::Handle::from_bytes),
+                });
+                state.mesh.share = Some(choices.collect());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whose a tile is: their name, or "<name>'s screen"; ours, our screen only.
+fn tile_label(state: &App, track: &str) -> Option<String> {
+    let (who, screen) = match track.strip_suffix(":screen") {
+        Some(who) => (who, true),
+        None => (track, false),
+    };
+    if who == "me" {
+        return screen.then(|| "Your screen".to_string());
+    }
+    let space = (state.mesh.call.as_ref())
+        .and_then(|c| c.space.as_ref())
+        .and_then(|s| state.mesh.spaces.iter().find(|x| x.id == *s));
+    let name = crate::mesh_spaces::name_in(&state.mesh, space, who);
+    Some(if screen { format!("{name}'s screen") } else { name })
 }
 
 /// What to tell someone about how a call ended; nothing for a plain end.
@@ -169,6 +279,8 @@ pub(crate) fn event(state: &mut App, call: mesh::Call) -> Task<Message> {
         .is_some_and(|c| c.state == "ringing");
     if call.state == "ended" {
         state.mesh.call = None;
+        state.mesh.share = None;
+        state.video.retain(|id, _| !id.starts_with(TILE));
         if let (Some(note), Screen::LoggedIn(session)) = (
             call.outcome.as_deref().and_then(ended_note),
             &mut state.screen,
@@ -275,6 +387,20 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
                 l,
             ))
             .push(ui::icon_button(
+                if call.camera { ui::Icon::Video } else { ui::Icon::VideoOff },
+                Some(act(Msg::Camera)),
+                !call.camera,
+                p,
+                l,
+            ))
+            .push(ui::icon_button(
+                if call.screen { ui::Icon::ScreenShare } else { ui::Icon::ScreenShareOff },
+                Some(act(Msg::Screen)),
+                !call.screen,
+                p,
+                l,
+            ))
+            .push(ui::icon_button(
                 ui::Icon::PhoneOff,
                 Some(act(Msg::Hangup)),
                 true,
@@ -290,7 +416,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         ),
         Some(_) => ui::icon(ui::Icon::Phone, 17.0, p.accent()),
     };
-    let bar = container(
+    let mut body = column![
         row![
             lead,
             ui::mono_bold(Network::Mesh.tag(), 12.0, net_color(Network::Mesh, p)),
@@ -303,7 +429,48 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center),
-    )
+    ]
+    .spacing(8);
+    // What the others offer: watch to receive (SPEC-video V4).
+    if !call.videos.is_empty() {
+        let space = voice.and_then(|(s, _)| state.mesh.spaces.iter().find(|x| x.id == *s));
+        let mut offers = row![].spacing(8).align_y(iced::Alignment::Center);
+        for offer in &call.videos {
+            let name = crate::mesh_spaces::name_in(&state.mesh, space, &offer.who);
+            let what = if offer.track == "screen" { format!("{name}'s screen") } else { format!("{name}'s camera") };
+            let (label, msg) = match (offer.watching, offer.full) {
+                (true, _) => (format!("Stop watching {what}"), Some(act(Msg::Watch(offer.who.clone(), offer.track.clone(), false)))),
+                (false, true) => (format!("{what}: full"), None),
+                (false, false) => (format!("Watch {what}"), Some(act(Msg::Watch(offer.who.clone(), offer.track.clone(), true)))),
+            };
+            offers = offers.push(button(text(label).size(12)).on_press_maybe(msg).padding([4, 10]).style(flat_button_style(p)));
+        }
+        body = body.push(offers);
+    }
+    if let Some(choices) = &state.mesh.share {
+        let fps = share_fps(&state.mesh);
+        let rate = row![
+            ui::mono("FRAME RATE", 11.0, p.text_muted()),
+            button(text("15 fps").size(12)).on_press(act(Msg::ShareFps(15))).padding([4, 10]).style(flat_button_style(p)),
+            button(text("30 fps").size(12)).on_press(act(Msg::ShareFps(30))).padding([4, 10]).style(flat_button_style(p)),
+            ui::mono(if fps == 30 { "1080p30" } else { "1080p15" }, 11.0, p.accent()),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        body = body.push(rate).push(crate::share_picker(
+            choices,
+            |id| Message::MeshCall(Msg::SharePick(id)),
+            act(Msg::ShareCancel),
+            p,
+            l,
+        ));
+    }
+    let tiles = state.video.iter().filter(|(id, _)| id.starts_with(TILE)).map(|(_, t)| t);
+    if let Some(tiles) = video_tiles(tiles, big(state), p) {
+        body = body.push(tiles);
+    }
+    let bar = container(body)
+    .height(fill_if(big(state)))
     .padding([8, 12])
     .style({
         let (surface, border) = (p.surface_alt(), p.border());

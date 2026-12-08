@@ -201,6 +201,9 @@ const WA_VIDEO_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Whether a video tile is still showing (WhatsApp's ids start `wa-`).
 fn video_live(id: &str, tile: &VideoTile) -> bool {
+    if id.starts_with(crate::mesh_calls::TILE) {
+        return true;
+    }
     let stale = if id.starts_with("wa-") || id.starts_with("int-") {
         WA_VIDEO_STALE
     } else {
@@ -6192,11 +6195,13 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
     if let Some(call) = &session.call {
         col = col.push(container(call_bar(call, p)).padding([8, 16]));
     }
-    if let Some(bar) = mesh_calls::bar(state) {
-        col = col.push(container(bar).padding([8, 16]));
-    }
     // Big: a call takes the chat pane, its video filling it.
     let mut big = false;
+    if let Some(bar) = mesh_calls::bar(state) {
+        let fill = mesh_calls::big(state);
+        big |= fill;
+        col = col.push(container(bar).padding([8, 16]).height(fill_if(fill)));
+    }
     for (bar, fill) in integrations::calls::bars(state, p, l) {
         big |= fill;
         col = col.push(container(bar).padding([8, 16]).height(fill_if(fill)));

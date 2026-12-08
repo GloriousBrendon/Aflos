@@ -121,6 +121,10 @@ pub(crate) struct Mesh {
     pub space_form: crate::mesh_spaces::Form,
     /// The call, while it's on (SPEC-calls).
     pub call: Option<mesh::Call>,
+    /// The share picker for an Aflos call, while open (SPEC-video), and
+    /// the frame rate a screen share goes at (15, or 30).
+    pub share: Option<Vec<crate::ShareChoice>>,
+    pub share_fps: u32,
     /// Who's in each voice channel: by Space and channel ID.
     pub voice: HashMap<(String, String), Vec<String>>,
     /// Push-to-talk is on (config.toml), and whether its key is held.
@@ -398,6 +402,10 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
     if let mesh::Event::Call(call) = event {
         return crate::mesh_calls::event(state, call);
     }
+    if let mesh::Event::Video { .. } | mesh::Event::VideoEnded { .. } | mesh::Event::VideoSources { .. } = event {
+        crate::mesh_calls::video_event(state, event);
+        return Task::none();
+    }
     if let mesh::Event::Voice {
         space,
         channel,
@@ -592,6 +600,9 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
         | mesh::Event::SpaceNotify(_)
         | mesh::Event::SpaceTyping { .. }
         | mesh::Event::Call(_)
+        | mesh::Event::Video { .. }
+        | mesh::Event::VideoEnded { .. }
+        | mesh::Event::VideoSources { .. }
         | mesh::Event::Voice { .. }
         | mesh::Event::Profile(_)
         | mesh::Event::Top8(_)
