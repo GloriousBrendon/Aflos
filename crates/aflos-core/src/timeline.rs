@@ -60,10 +60,27 @@ pub enum MessageKind {
     /// A non-image attachment (video, voice note, document…) opened in the
     /// OS's default app on click, rather than shown inline.
     File(FileInfo),
+    /// A link preview or rich card (an integration's embed): a box with a
+    /// coloured edge; its picture is the next row, an image.
+    Card(Box<CardInfo>),
     /// A join, leave, rename...: drawn as a small mono line, not a message.
     System,
     /// Encrypted and we don't have the key.
     Undecryptable,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CardInfo {
+    pub title: String,
+    pub url: Option<String>,
+    pub text: String,
+    /// Its edge, as RGB.
+    pub color: Option<[u8; 3]>,
+    /// Above the title (the site, the author), and under it all.
+    pub above: String,
+    pub footer: String,
+    /// Name and value pairs.
+    pub fields: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

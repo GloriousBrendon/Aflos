@@ -753,6 +753,9 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    /// Link previews and rich cards, shown under the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<Embed>,
     /// Ours only: 1 sent, 2 delivered, 3 read (0 unknown).
     #[serde(default)]
     pub ticks: u8,
@@ -781,6 +784,39 @@ pub struct Media {
     /// A small preview: a [`Cmd::Fetch`] key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+}
+
+/// A link preview or a rich card under a message.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Embed {
+    #[serde(default)]
+    pub title: String,
+    /// Where the title links to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    /// `#rrggbb`: its edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The site or author above the title, and the line under it all.
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub footer: String,
+    #[serde(default)]
+    pub fields: Vec<EmbedField>,
+    /// Its picture (or a thumbnail), fetched like any media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Media>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EmbedField {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
