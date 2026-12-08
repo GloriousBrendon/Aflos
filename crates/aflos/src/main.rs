@@ -2467,6 +2467,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         Err(err) => session.status = Some(format!("Couldn't record: {err}")),
                     }
                 }
+                Some((chat, rec)) if chat.network == Network::Mesh => match (rec.finish(), &state.mesh.node) {
+                    (Ok(note), Some(node)) => match mesh_dm::voice_file(&note) {
+                        Ok(path) => mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), None, Some(&mesh_dm::voice_kind(&note))),
+                        Err(err) => session.status = Some(format!("Couldn't send the voice note: {err}")),
+                    },
+                    (Ok(_), None) => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
+                    (Err(err), _) => session.status = Some(format!("Voice note not sent: {err}")),
+                },
                 Some((chat, rec)) => {
                     let dir = state.integrations.by_network(chat.network).map(|(e, _)| integrations::dir(&e.id).join("files"));
                     let allowed = state.integrations.allows(chat.network, aflos_integration::Permission::Files);
@@ -3974,6 +3982,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return play_voice(session, key, 0);
             } else if key.starts_with("int:") {
                 integrations::chats::want_voice(state, key);
+            } else if key.starts_with("mesh-file:") {
+                // Fetched (or found kept) by mesh-node; `mesh_dm` decodes it.
+                clients!(state).fetch_media(&key);
+                if let Screen::LoggedIn(session) = &mut state.screen {
+                    session.player = Some(Player { key, position: 0, out: None, loading: true });
+                }
             }
             Task::none()
         }
@@ -4584,7 +4598,7 @@ fn send_message(state: &mut App) -> Task<Message> {
                 }
                 Some(chat) if chat.network == Network::Mesh => match (&state.mesh.node, mesh_dm::staged(&attachment)) {
                     (Some(node), Ok((path, preview))) => {
-                        mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), preview.as_deref().map(|p| p.to_string_lossy()).as_deref());
+                        mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), preview.as_deref().map(|p| p.to_string_lossy()).as_deref(), None);
                         if !caption.is_empty() {
                             mesh_spaces::send(node, &state.mesh.spaces, &chat.id, &caption, None);
                         }
@@ -4595,6 +4609,7 @@ fn send_message(state: &mut App) -> Task<Message> {
                                     &chat.id,
                                     &path.to_string_lossy(),
                                     preview.as_deref().map(|p| p.to_string_lossy()).as_deref(),
+                                    None,
                                 ),
                                 Err(err) => session.status = Some(format!("Couldn't send {}: {err}", more.filename)),
                             }
@@ -6405,7 +6420,9 @@ fn composer<'a>(
     .align_y(iced::Alignment::Center);
     // An integration chat that takes voice notes: the mic records one; a
     // second click sends it.
-    let voice = session.web_chat.as_ref().is_some_and(|c| session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::VoiceNotes)));
+    let voice = session.web_chat.as_ref().is_some_and(|c| {
+        c.network == Network::Mesh || session.int_actions.get(&c.network).is_some_and(|a| a.contains(&aflos_integration::Action::VoiceNotes))
+    });
     if session.recording.is_some() {
         field = field
             .push(ui::mono("● recording", 12.0, p.danger()))
