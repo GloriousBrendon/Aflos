@@ -47,6 +47,13 @@ pub(crate) enum Msg {
     ShareSound(bool),
     /// Watch someone's `camera` or `screen` (their ID), or stop.
     Watch(String, String, bool),
+    /// The soundboard (PLAN-video Task 7): open or close it; add a clip
+    /// (the file dialog, then its path); remove or play one.
+    Board,
+    SoundAdd,
+    SoundAdded(String),
+    SoundRemove(usize),
+    SoundPlay(usize),
 }
 
 /// Aflos call tiles' ids in `App::video` start with this.
@@ -177,6 +184,38 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
         Msg::ShareCancel => state.mesh.share = None,
         Msg::ShareFps(fps) => state.mesh.share_fps = fps,
         Msg::ShareSound(on) => state.mesh.share_quiet = !on,
+        Msg::Board => state.mesh.board_open = !state.mesh.board_open,
+        Msg::SoundAdd => {
+            return Task::perform(
+                async {
+                    let file = rfd::AsyncFileDialog::new()
+                        .add_filter("Sounds", &["ogg", "opus", "oga", "mp3", "flac"])
+                        .pick_file()
+                        .await?;
+                    Some(file.path().to_string_lossy().into_owned())
+                },
+                |path| path.map_or(Message::Noop, |p| Message::MeshCall(Msg::SoundAdded(p))),
+            );
+        }
+        Msg::SoundAdded(path) => {
+            if !state.mesh.soundboard.contains(&path) {
+                state.mesh.soundboard.push(path);
+                let board = state.mesh.soundboard.clone();
+                persist(|c| c.soundboard = board);
+            }
+        }
+        Msg::SoundRemove(i) => {
+            if i < state.mesh.soundboard.len() {
+                state.mesh.soundboard.remove(i);
+                let board = state.mesh.soundboard.clone();
+                persist(|c| c.soundboard = board);
+            }
+        }
+        Msg::SoundPlay(i) => {
+            if let Some(path) = state.mesh.soundboard.get(i) {
+                node.call_sound(path, 100);
+            }
+        }
         Msg::Watch(who, track, on) => {
             node.call_watch(&who, &track, on);
             if !on {
@@ -404,6 +443,13 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
                 l,
             ))
             .push(ui::icon_button(
+                ui::Icon::Voice,
+                Some(act(Msg::Board)),
+                state.mesh.board_open,
+                p,
+                l,
+            ))
+            .push(ui::icon_button(
                 ui::Icon::PhoneOff,
                 Some(act(Msg::Hangup)),
                 true,
@@ -434,6 +480,18 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         .align_y(iced::Alignment::Center),
     ]
     .spacing(8);
+    // The soundboard: a clip plays into the call; × takes it off the board.
+    if state.mesh.board_open && call.state != "ringing" {
+        let mut board = row![ui::mono("SOUNDBOARD", 11.0, p.text_muted())].spacing(6).align_y(iced::Alignment::Center);
+        for (i, path) in state.mesh.soundboard.iter().enumerate() {
+            let name = std::path::Path::new(path).file_stem().map_or_else(|| path.clone(), |s| s.to_string_lossy().into_owned());
+            board = board
+                .push(button(text(name).size(12)).on_press(act(Msg::SoundPlay(i))).padding([4, 10]).style(flat_button_style(p)))
+                .push(button(text("×").size(12).color(p.text_muted())).on_press(act(Msg::SoundRemove(i))).padding([4, 6]).style(flat_button_style(p)));
+        }
+        board = board.push(button(text("Add sound…").size(12)).on_press(act(Msg::SoundAdd)).padding([4, 10]).style(flat_button_style(p)));
+        body = body.push(board.wrap());
+    }
     // What the others offer: watch to receive (SPEC-video V4).
     if !call.videos.is_empty() {
         let space = voice.and_then(|(s, _)| state.mesh.spaces.iter().find(|x| x.id == *s));

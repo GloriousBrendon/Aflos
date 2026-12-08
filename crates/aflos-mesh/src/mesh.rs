@@ -1043,6 +1043,12 @@ impl Node {
         self.call("callWatch", &[who, track, if on { "on" } else { "off" }]);
     }
 
+    /// Plays a soundboard clip (an Ogg, MP3 or FLAC file, 10 s at most)
+    /// into the call, at `volume` percent.
+    pub fn call_sound(&self, path: &str, volume: u32) {
+        self.call("callSound", &[path, &volume.to_string()]);
+    }
+
     /// Asks for the cameras and screens there are (`VideoSources`).
     pub fn video_sources(&self) {
         self.call("videoSources", &[]);

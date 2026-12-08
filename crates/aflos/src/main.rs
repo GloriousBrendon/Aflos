@@ -1592,6 +1592,7 @@ fn boot() -> (App, Task<Message>) {
     app.mesh.profile.autoplay = config.autoplay_songs;
     (app.mesh.fx.chain, app.mesh.fx.dirs) = (config.fx_plugins.clone(), config.fx_dirs.clone());
     app.mesh.person_volumes = config.person_volumes.clone();
+    app.mesh.soundboard = config.soundboard.clone();
     mesh_ui::HIDE_IP.store(config.hide_ip, std::sync::atomic::Ordering::Relaxed);
     // With mesh-node, everything else waits until the Aflos identity is open.
     let task = if app.mesh_node.is_some() {
