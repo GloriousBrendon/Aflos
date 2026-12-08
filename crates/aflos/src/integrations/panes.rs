@@ -275,6 +275,9 @@ pub(crate) fn chat_actions<'a>(
             press,
         ));
     }
+    if can(Action::Threads) {
+        actions.push(flat("Threads", p.text(), Message::ThreadsOpen));
+    }
     if can(Action::DeleteChat) {
         actions.push(flat(
             "Delete",
@@ -283,6 +286,57 @@ pub(crate) fn chat_actions<'a>(
         ));
     }
     actions
+}
+
+/// The threads pane beside a chat: its threads (or a forum's posts) and a
+/// form to start one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Threads {
+    pub network: Network,
+    /// The chat they're in, and its name.
+    pub chat: String,
+    pub parent: String,
+    pub list: Vec<aflos_integration::ThreadInfo>,
+    pub forum: bool,
+    /// Whether the list has come.
+    pub loaded: bool,
+    pub name: String,
+    pub text: String,
+}
+
+pub(crate) fn threads<'a>(t: &'a Threads, session: &'a Session, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let mut list = column![
+        row![
+            ui::sans(if t.forum { "Posts" } else { "Threads" }, 14.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+            ui::icon_button(ui::Icon::Close, Some(Message::ThreadsClose), false, p, l),
+        ]
+        .align_y(iced::Alignment::Center),
+        ui::mono(format!("in {}", t.parent), 11.0, p.text_muted()),
+    ]
+    .spacing(4);
+    // Start one: a name, and a first message (a forum post needs one).
+    let ready = !t.name.trim().is_empty() && !(t.forum && t.text.trim().is_empty());
+    list = list
+        .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).on_input(Message::ThreadName).size(13).padding([5, 8]))
+        .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
+        .push(ui::primary_button(ui::sans("Start", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
+    if !t.loaded {
+        list = list.push(ui::mono("loading…", 11.0, p.text_muted()));
+    } else if t.list.is_empty() {
+        list = list.push(ui::mono(if t.forum { "No posts yet." } else { "No threads yet." }, 11.0, p.text_muted()));
+    }
+    let open = session.web_chat.as_ref().map(|c| c.id.as_str());
+    for th in &t.list {
+        let color = if th.archived { p.text_muted() } else { p.text_bright() };
+        let mut line = column![ui::sans(th.name.clone(), 13.0, Weight::Normal, color)];
+        let detail = if th.archived { format!("archived · {}", th.detail) } else { th.detail.clone() };
+        if !detail.is_empty() {
+            line = line.push(ui::mono(detail, 10.0, p.text_muted()));
+        }
+        let chat = WebChat { network: t.network, id: th.id.clone(), name: th.name.clone(), dm: false };
+        list = list.push(ui::row_button(line, Message::WebChatSelected(chat), open == Some(th.id.as_str()), p, l).padding([4, 8]));
+    }
+    scrollable(list.padding([10, 8])).height(Length::Fill).into()
 }
 
 /// A section's member list beside its chats: groups and people, each

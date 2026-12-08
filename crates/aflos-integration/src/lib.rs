@@ -233,6 +233,20 @@ pub enum Cmd {
     Emojis {
         chat: String,
     },
+    /// A chat's threads (or a forum's posts), answered with [`Event::Threads`].
+    /// A thread opens, and is written in, as a chat of its own.
+    Threads {
+        chat: String,
+    },
+    /// Starts a thread (a post, in a forum) in a chat, with `text` as its
+    /// first message (a forum needs one): answered with [`Event::Threads`]
+    /// and [`Event::Show`] for it.
+    CreateThread {
+        chat: String,
+        name: String,
+        #[serde(default)]
+        text: String,
+    },
     /// What `query` (an `@name` or `#channel` being typed) could be,
     /// answered with [`Event::Suggestions`].
     Suggest {
@@ -413,6 +427,15 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::Threads`]: latest first. `forum`: its threads
+    /// are posts, and a new one needs a first message.
+    Threads {
+        chat: String,
+        #[serde(default)]
+        threads: Vec<ThreadInfo>,
+        #[serde(default)]
+        forum: bool,
+    },
     /// The answer to [`Cmd::Suggest`], best first.
     Suggestions {
         chat: String,
@@ -436,6 +459,18 @@ pub enum Event {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// A thread or a forum post: its `id` is a chat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub name: String,
+    /// A quieter line: how many messages, how its first one starts.
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub archived: bool,
 }
 
 /// One way to finish an `@` or `#` being typed.
@@ -587,6 +622,7 @@ pub enum Action {
     Older,
     Emojis,
     Suggest,
+    Threads,
 }
 
 /// What its calls can do.

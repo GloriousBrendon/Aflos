@@ -319,6 +319,14 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // A chat's threads, for its open pane.
+        Event::Threads { chat, threads, forum } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(t) = session.threads.as_mut().filter(|t| t.network == network && t.chat == *chat)
+            {
+                (t.list, t.forum, t.loaded) = (threads.clone(), *forum, true);
+            }
+        }
         // What the `@` or `#` being typed could be, while it still is.
         Event::Suggestions { query, items, .. } => {
             if let Screen::LoggedIn(session) = &mut state.screen
@@ -366,7 +374,12 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
         }
         // A chat it started or joined for us: open it, as if picked.
         Event::Show { chat } => {
-            let found = super::chat(state, network, chat).map(|c| (c.name.clone(), c.kind));
+            // A thread isn't in the chat list: its pane names it.
+            let thread = match &state.screen {
+                Screen::LoggedIn(session) => session.threads.as_ref().and_then(|t| t.list.iter().find(|x| x.id == *chat)).map(|x| (x.name.clone(), aflos_integration::ChatKind::Group)),
+                _ => None,
+            };
+            let found = super::chat(state, network, chat).map(|c| (c.name.clone(), c.kind)).or(thread);
             let (name, kind) =
                 found.unwrap_or_else(|| (chat.clone(), aflos_integration::ChatKind::Direct));
             if let Screen::LoggedIn(session) = &mut state.screen {
