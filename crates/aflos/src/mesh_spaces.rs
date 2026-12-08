@@ -55,6 +55,19 @@ pub(crate) fn send_file(node: &mesh::Node, chat: &str, path: &str, preview: Opti
         None => node.dm_send_file(chat, path, preview),
     }
 }
+/// Sends a poll, or a vote in one (SPEC-polls).
+pub(crate) fn poll(node: &mesh::Node, chat: &str, question: &str, multi: bool, options: &[String]) {
+    match split(chat) {
+        Some((s, c)) => node.space_poll(s, c, question, multi, options),
+        None => node.dm_poll(chat, question, multi, options),
+    }
+}
+pub(crate) fn vote(node: &mesh::Node, chat: &str, message: &str, choices: &[u8]) {
+    match split(chat) {
+        Some((s, c)) => node.space_vote(s, c, message, choices),
+        None => node.dm_vote(message, choices),
+    }
+}
 /// Pins or unpins a message, then asks for the pins again (SPEC-pins).
 pub(crate) fn pin(node: &mesh::Node, chat: &str, message: &str, on: bool) {
     match split(chat) {

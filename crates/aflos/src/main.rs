@@ -440,6 +440,8 @@ enum FormFor {
     Command(String, String),
     /// A bot's form, by its id.
     Modal(String),
+    /// A new poll in an Aflos chat (SPEC-polls).
+    MeshPoll(String),
 }
 
 /// A form on screen: a command's options or a bot's form.
@@ -1344,6 +1346,8 @@ enum Message {
     VoiceNoteCancel,
     /// Our vote in a poll: the message's web id and every answer picked.
     Vote(String, Vec<String>),
+    /// The new-poll form, in an Aflos chat (SPEC-polls).
+    MeshPollNew,
     /// The pins pane: open, close; pin or unpin a message (its id).
     PinsOpen,
     PinsClose,
@@ -2521,6 +2525,16 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 let send = match form.target {
                     FormFor::Command(chat, command) => aflos_integration::Cmd::RunCommand { chat, command, options: filled },
                     FormFor::Modal(id) => aflos_integration::Cmd::SubmitForm { form: id, values: filled },
+                    FormFor::MeshPoll(chat) => {
+                        let value = |id: &str| filled.iter().find(|(f, _)| f == id).map(|(_, v)| v.clone()).unwrap_or_default();
+                        let options: Vec<String> = value("options").lines().map(str::trim).filter(|o| !o.is_empty()).map(str::to_owned).collect();
+                        match &state.mesh.node {
+                            Some(node) if options.len() >= 2 => mesh_spaces::poll(node, &chat, &value("question"), value("multi") == "yes", &options),
+                            Some(_) => session.status = Some("A poll needs at least two options, one per line.".to_string()),
+                            None => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
+                        }
+                        return Task::none();
+                    }
                 };
                 state.integrations.send(form.network, send);
             }
@@ -2542,7 +2556,33 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(chat) = session.web_chat.clone()
             {
-                state.integrations.send(chat.network, aflos_integration::Cmd::Vote { chat: chat.id, message, answers });
+                if chat.network == Network::Mesh {
+                    let choices: Vec<u8> = answers.iter().filter_map(|a| a.parse().ok()).collect();
+                    if let Some(node) = &state.mesh.node {
+                        mesh_spaces::vote(node, &chat.id, &message, &choices);
+                    }
+                } else {
+                    state.integrations.send(chat.network, aflos_integration::Cmd::Vote { chat: chat.id, message, answers });
+                }
+            }
+            Task::none()
+        }
+        Message::MeshPollNew => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone().filter(|c| c.network == Network::Mesh)
+            {
+                let field = |id: &str, label: &str, kind: &str, required: bool| aflos_integration::FormField {
+                    id: id.into(),
+                    label: label.into(),
+                    kind: kind.into(),
+                    required,
+                    ..Default::default()
+                };
+                let mut multi = field("multi", "Let people choose more than one", "choice", false);
+                multi.choices = ["no", "yes"].map(|v| aflos_integration::Choice { value: v.into(), label: v.into(), description: String::new() }).to_vec();
+                multi.value = "no".into();
+                let fields = vec![field("question", "Question", "short", true), field("options", "Options, one per line (2 to 10)", "paragraph", true), multi];
+                session.form = Some(FormState::new(Network::Mesh, FormFor::MeshPoll(chat.id), "New poll".into(), fields));
             }
             Task::none()
         }
@@ -7178,7 +7218,7 @@ fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme:
     let total: u64 = poll.answers.iter().map(|a| a.2).sum();
     let mine: Vec<&String> = poll.answers.iter().filter(|a| a.3).map(|a| &a.0).collect();
     let mut col = column![ui::sans(&poll.question, 15.0, Weight::Semibold, p.text_bright())].spacing(6);
-    for (answer, label, votes, ours) in &poll.answers {
+    for (i, (answer, label, votes, ours)) in poll.answers.iter().enumerate() {
         let share = if total == 0 { 0.0 } else { *votes as f32 / total as f32 };
         let picked: Vec<String> = match (*ours, poll.multi) {
             (true, _) => mine.iter().filter(|m| **m != answer).map(|m| m.to_string()).collect(),
@@ -7188,7 +7228,7 @@ fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme:
         let press = id.filter(|_| !poll.closed).map(|id| Message::Vote(id.to_string(), picked));
         let tick = if *ours { "◉" } else { "○" };
         let bar = iced::widget::progress_bar(0.0..=1.0, share).girth(4);
-        let line = column![
+        let mut line = column![
             row![
                 ui::mono(tick, 12.0, if *ours { p.accent() } else { p.text_muted() }),
                 text(label).size(14).color(p.text()).width(Length::Fill),
@@ -7199,6 +7239,12 @@ fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme:
             bar,
         ]
         .spacing(4);
+        // Who chose it, where that's known (an Aflos poll's votes are the chat's to see).
+        if let Some(who) = poll.voters.get(i).filter(|w| !w.is_empty()) {
+            let more = who.len().saturating_sub(5);
+            let names = who.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            line = line.push(ui::mono(if more > 0 { format!("{names} +{more}") } else { names }, 10.0, p.text_muted()));
+        }
         col = col.push(button(line).on_press_maybe(press).width(Length::Fill).padding([6, 8]).style(flat_button_style(p)));
     }
     let end = match (poll.closed, poll.ends_ms) {

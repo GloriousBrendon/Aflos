@@ -358,7 +358,7 @@ pub(crate) fn chat_actions<'a>(
     };
     // An Aflos chat's panes: its pins.
     if network == Network::Mesh {
-        return vec![flat_mesh("Pins", Message::PinsOpen)];
+        return vec![flat_mesh("Poll", Message::MeshPollNew), flat_mesh("Pins", Message::PinsOpen)];
     }
     let Some((_, live)) = state.integrations.by_network(network) else {
         return Vec::new();
