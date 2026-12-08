@@ -1258,6 +1258,8 @@ enum Message {
     /// section's chats or not, and run it.
     SearchOpen,
     SearchClose,
+    /// Our vote in a poll: the message's web id and every answer picked.
+    Vote(String, Vec<String>),
     /// The pins pane: open, close; pin or unpin a message (its id).
     PinsOpen,
     PinsClose,
@@ -2342,6 +2344,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 (session.threads, session.search) = (None, None);
                 state.integrations.send(chat.network, aflos_integration::Cmd::Pins { chat: chat.id.clone() });
                 session.pins = Some(integrations::panes::Pins { network: chat.network, chat: chat.id, ..Default::default() });
+            }
+            Task::none()
+        }
+        Message::Vote(message, answers) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                state.integrations.send(chat.network, aflos_integration::Cmd::Vote { chat: chat.id, message, answers });
             }
             Task::none()
         }
@@ -6803,6 +6813,50 @@ fn bubble_row<'a>(
     )
 }
 
+/// A poll: each answer a button with its share of the votes, ours ticked;
+/// a click picks it (or, picked, takes it back).
+fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme::Palette) -> Element<'a, Message> {
+    let total: u64 = poll.answers.iter().map(|a| a.2).sum();
+    let mine: Vec<&String> = poll.answers.iter().filter(|a| a.3).map(|a| &a.0).collect();
+    let mut col = column![ui::sans(&poll.question, 15.0, Weight::Semibold, p.text_bright())].spacing(6);
+    for (answer, label, votes, ours) in &poll.answers {
+        let share = if total == 0 { 0.0 } else { *votes as f32 / total as f32 };
+        let picked: Vec<String> = match (*ours, poll.multi) {
+            (true, _) => mine.iter().filter(|m| **m != answer).map(|m| m.to_string()).collect(),
+            (false, true) => mine.iter().map(|m| m.to_string()).chain([answer.clone()]).collect(),
+            (false, false) => vec![answer.clone()],
+        };
+        let press = id.filter(|_| !poll.closed).map(|id| Message::Vote(id.to_string(), picked));
+        let tick = if *ours { "◉" } else { "○" };
+        let bar = iced::widget::progress_bar(0.0..=1.0, share).girth(4);
+        let line = column![
+            row![
+                ui::mono(tick, 12.0, if *ours { p.accent() } else { p.text_muted() }),
+                text(label).size(14).color(p.text()).width(Length::Fill),
+                ui::mono(format!("{votes} · {:.0}%", share * 100.0), 11.0, p.text_muted()),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            bar,
+        ]
+        .spacing(4);
+        col = col.push(button(line).on_press_maybe(press).width(Length::Fill).padding([6, 8]).style(flat_button_style(p)));
+    }
+    let end = match (poll.closed, poll.ends_ms) {
+        (true, _) => "Voting has ended".to_string(),
+        (false, Some(ms)) => chrono::DateTime::from_timestamp_millis(ms as i64).map(|d| format!("Ends {}", d.with_timezone(&Local).format("%Y-%m-%d %H:%M"))).unwrap_or_default(),
+        (false, None) => String::new(),
+    };
+    let foot = format!("{total} votes{}{end}", if end.is_empty() { "" } else { " · " });
+    col = col.push(ui::mono(foot, 10.0, p.text_muted()));
+    let surface = p.surface_alt();
+    container(col)
+        .padding([10, 12])
+        .max_width(460)
+        .style(move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(6), ..container::Style::default() })
+        .into()
+}
+
 /// A link preview or rich card: a box with a coloured edge, its title a link.
 fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Color, p: &'a theme::Palette) -> Element<'a, Message> {
     let mut col = column![].spacing(4);
@@ -6882,6 +6936,7 @@ fn message_content<'a>(
             col = col.push(text(&message.body).size(13).color(p.warning()));
         }
         MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p)),
+        MessageKind::Poll(poll) => col = col.push(poll_view(poll, message.web_id.as_deref(), p)),
         MessageKind::Emote => {
             col = col.push(
                 text(format!("* {} {}", message.sender_name, message.body))

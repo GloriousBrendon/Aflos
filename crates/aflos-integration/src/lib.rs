@@ -250,6 +250,13 @@ pub enum Cmd {
         #[serde(default)]
         everywhere: bool,
     },
+    /// Our vote in a message's poll: every answer we pick (none takes the
+    /// vote back).
+    Vote {
+        chat: String,
+        message: String,
+        answers: Vec<String>,
+    },
     /// A chat's pinned messages, answered with [`Event::Pins`].
     Pins {
         chat: String,
@@ -722,6 +729,7 @@ pub enum Action {
     Friends,
     FindMessages,
     Pins,
+    Vote,
 }
 
 /// What its calls can do.
@@ -963,6 +971,9 @@ pub struct Message {
     /// Link previews and rich cards, shown under the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embeds: Vec<Embed>,
+    /// A poll, voted on with [`Cmd::Vote`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
     /// Ours only: 1 sent, 2 delivered, 3 read (0 unknown).
     #[serde(default)]
     pub ticks: u8,
@@ -991,6 +1002,33 @@ pub struct Media {
     /// A small preview: a [`Cmd::Fetch`] key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+}
+
+/// A poll in a message.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Poll {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    /// More than one answer may be picked.
+    #[serde(default)]
+    pub multi: bool,
+    /// When voting ends (ms since the epoch), if it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_ms: Option<u64>,
+    /// Voting has ended.
+    #[serde(default)]
+    pub closed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PollAnswer {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub votes: u64,
+    /// We picked it.
+    #[serde(default)]
+    pub mine: bool,
 }
 
 /// A custom emoji drawn inline: `name` in the text, `key` its picture

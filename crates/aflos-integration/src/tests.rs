@@ -130,6 +130,7 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::FindMessages { chat: s("c1"), query: s("plans"), everywhere: true },
         Cmd::Pins { chat: s("c1") },
         Cmd::Pin { chat: s("c1"), message: s("m1"), on: true },
+        Cmd::Vote { chat: s("c1"), message: s("m1"), answers: vec![s("1")] },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -301,6 +302,7 @@ fn every_event() -> Vec<Event> {
                 avatar: Some(s("av:u1")),
                 author_color: Some(s("#e91e63")),
                 emoji: vec![InlineEmoji { name: s(":wave:"), key: s("emoji:1") }],
+                poll: Some(Poll { question: s("Lunch?"), answers: vec![PollAnswer { id: s("1"), text: s("Yes"), votes: 2, mine: true }], multi: false, ends_ms: Some(9), closed: false }),
                 text: s("look"),
                 system: false,
                 mine: false,
@@ -635,9 +637,10 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::FindMessages { .. } => 47,
         Cmd::Pins { .. } => 48,
         Cmd::Pin { .. } => 49,
+        Cmd::Vote { .. } => 50,
     }
 }
-const CMD_VARIANTS: usize = 50;
+const CMD_VARIANTS: usize = 51;
 
 fn event_variant(e: &Event) -> usize {
     match e {

@@ -67,6 +67,8 @@ pub enum MessageKind {
     /// A link preview or rich card (an integration's embed): a box with a
     /// coloured edge; its picture is the next row, an image.
     Card(Box<CardInfo>),
+    /// A poll (an integration's): its question and answers, voted on.
+    Poll(Box<PollInfo>),
     /// A join, leave, rename...: drawn as a small mono line, not a message.
     System,
     /// Encrypted and we don't have the key.
@@ -85,6 +87,16 @@ pub struct CardInfo {
     pub footer: String,
     /// Name and value pairs.
     pub fields: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PollInfo {
+    pub question: String,
+    /// (id, text, votes, ours).
+    pub answers: Vec<(String, String, u64, bool)>,
+    pub multi: bool,
+    pub closed: bool,
+    pub ends_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

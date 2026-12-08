@@ -170,6 +170,16 @@ pub(crate) fn timeline(
         if !m.text.is_empty() {
             timeline.push(row(m.text.clone(), MessageKind::Text));
         }
+        if let Some(poll) = &m.poll {
+            let info = aflos_core::PollInfo {
+                question: poll.question.clone(),
+                answers: poll.answers.iter().map(|a| (a.id.clone(), a.text.clone(), a.votes, a.mine)).collect(),
+                multi: poll.multi,
+                closed: poll.closed,
+                ends_ms: poll.ends_ms,
+            };
+            timeline.push(row(poll.question.clone(), MessageKind::Poll(Box::new(info))));
+        }
         // Each card, then its picture.
         for e in &m.embeds {
             let card = aflos_core::CardInfo {
