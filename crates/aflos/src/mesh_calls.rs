@@ -43,6 +43,8 @@ pub(crate) enum Msg {
     ShareCancel,
     /// The picker's frame rate: 15 or 30.
     ShareFps(u32),
+    /// The picker's sound switch: with the share's sound, or without.
+    ShareSound(bool),
     /// Watch someone's `camera` or `screen` (their ID), or stop.
     Watch(String, String, bool),
 }
@@ -162,7 +164,7 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::Screen => {
             if call.is_some_and(|c| c.screen) {
-                node.call_screen(None, 0);
+                node.call_screen(None, 0, false);
             } else {
                 state.mesh.share = Some(Vec::new());
                 node.video_sources();
@@ -170,10 +172,11 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
         }
         Msg::SharePick(source) => {
             state.mesh.share = None;
-            node.call_screen(Some(&source), share_fps(&state.mesh));
+            node.call_screen(Some(&source), share_fps(&state.mesh), !state.mesh.share_quiet);
         }
         Msg::ShareCancel => state.mesh.share = None,
         Msg::ShareFps(fps) => state.mesh.share_fps = fps,
+        Msg::ShareSound(on) => state.mesh.share_quiet = !on,
         Msg::Watch(who, track, on) => {
             node.call_watch(&who, &track, on);
             if !on {
@@ -454,6 +457,10 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
             button(text("15 fps").size(12)).on_press(act(Msg::ShareFps(15))).padding([4, 10]).style(flat_button_style(p)),
             button(text("30 fps").size(12)).on_press(act(Msg::ShareFps(30))).padding([4, 10]).style(flat_button_style(p)),
             ui::mono(if fps == 30 { "1080p30" } else { "1080p15" }, 11.0, p.accent()),
+            button(text(if state.mesh.share_quiet { "Sound: off" } else { "Sound: on" }).size(12))
+                .on_press(act(Msg::ShareSound(state.mesh.share_quiet)))
+                .padding([4, 10])
+                .style(flat_button_style(p)),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
