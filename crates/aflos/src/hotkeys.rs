@@ -313,7 +313,7 @@ mod sys {
             k if k.len() == 1 => k.to_lowercase(),
             k => k.to_string(),
         };
-        parts.iter().map(|m| format!("{}+", m.to_uppercase())).collect::<String>() + &key
+        parts.iter().map(|m| format!("{}+", m.to_uppercase())).collect::<String>() + key.as_str()
     }
 }
 
