@@ -228,6 +228,16 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         section: Option<String>,
     },
+    /// The custom emoji and stickers we may pick in a chat, answered with
+    /// [`Event::Emojis`].
+    Emojis {
+        chat: String,
+    },
+    /// Sends a sticker (an [`Event::Emojis`] sticker's `id`) to a chat.
+    SendSticker {
+        chat: String,
+        sticker: String,
+    },
     /// Older messages in the open chat: the page before `before` (a
     /// message id), answered with [`Event::Older`].
     Older {
@@ -397,6 +407,14 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::Emojis`]: what the picker shows beyond Unicode.
+    Emojis {
+        chat: String,
+        #[serde(default)]
+        emoji: Vec<Pickable>,
+        #[serde(default)]
+        stickers: Vec<Pickable>,
+    },
     /// The answer to [`Cmd::Older`]: the page before it, oldest first;
     /// `more` if there's more before these.
     Older {
@@ -405,6 +423,26 @@ pub enum Event {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// A custom emoji or sticker in the picker.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pickable {
+    /// An emoji's token to put in the text (like `:wave:`); a sticker's id.
+    pub id: String,
+    pub name: String,
+    /// Its picture (a [`Cmd::Fetch`] key).
+    pub key: String,
+    /// The group it's shown under (a server, a pack).
+    #[serde(default)]
+    pub section: String,
+    /// False when it's shown but can't be used here (shown dimmed).
+    #[serde(default = "yes")]
+    pub usable: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Someone's profile card.
@@ -522,6 +560,7 @@ pub enum Action {
     Profile,
     /// Loading older messages as the person scrolls up ([`Cmd::Older`]).
     Older,
+    Emojis,
 }
 
 /// What its calls can do.

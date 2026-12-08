@@ -319,6 +319,17 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
                 load_web_media(session, &clients);
             }
         }
+        // The picker's custom emoji and stickers, for the chat that's open.
+        Event::Emojis { chat, emoji, stickers } => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && session.int_history.chat.as_ref() == Some(&(network, chat.clone()))
+            {
+                let picks = crate::Picks { network, chat: chat.clone(), emoji: emoji.clone(), stickers: stickers.clone() };
+                let clients = Clients { mesh: state.mesh.node.as_ref(), spaces: &state.mesh.spaces, integrations: &state.integrations };
+                picks.fetch(&session.pick_query, &mut session.images, &clients);
+                session.picks = Some(picks);
+            }
+        }
         // A profile card: kept, and its pictures asked for.
         Event::Profile(profile) => {
             if let Screen::LoggedIn(session) = &mut state.screen {

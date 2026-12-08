@@ -120,6 +120,8 @@ fn every_cmd() -> Vec<Cmd> {
         Cmd::Profile { who: s("u1"), section: Some(s("g1")) },
         Cmd::Note { who: s("u1"), note: s("met at the meetup") },
         Cmd::Older { chat: s("c1"), before: s("m1") },
+        Cmd::Emojis { chat: s("c1") },
+        Cmd::SendSticker { chat: s("c1"), sticker: s("st1") },
         Cmd::Setting {
             key: s("hd"),
             value: serde_json::json!(false),
@@ -428,6 +430,7 @@ fn every_event() -> Vec<Event> {
         Event::VideoEnded { track: s("u1") },
         Event::Profile(Profile { who: s("u1"), name: s("Ann"), roles: vec![Role { name: s("Mods"), color: Some(s("#ff0000")) }], note: Some(String::new()), ..Profile::default() }),
         Event::Older { chat: s("c1"), messages: vec![], more: true },
+        Event::Emojis { chat: s("c1"), emoji: vec![Pickable { id: s(":wave:"), name: s("wave"), key: s("e1"), section: s("Home"), usable: true }], stickers: vec![Pickable { id: s("st1"), name: s("hi"), key: s("k1"), section: String::new(), usable: false }] },
         Event::Show { chat: s("c9") },
         Event::Sources {
             cameras: vec![Source {
@@ -609,9 +612,11 @@ fn cmd_variant(c: &Cmd) -> usize {
         Cmd::Profile { .. } => 37,
         Cmd::Note { .. } => 38,
         Cmd::Older { .. } => 39,
+        Cmd::Emojis { .. } => 40,
+        Cmd::SendSticker { .. } => 41,
     }
 }
-const CMD_VARIANTS: usize = 40;
+const CMD_VARIANTS: usize = 42;
 
 fn event_variant(e: &Event) -> usize {
     match e {
@@ -635,9 +640,10 @@ fn event_variant(e: &Event) -> usize {
         Event::Show { .. } => 17,
         Event::Profile(_) => 18,
         Event::Older { .. } => 19,
+        Event::Emojis { .. } => 20,
     }
 }
-const EVENT_VARIANTS: usize = 20;
+const EVENT_VARIANTS: usize = 21;
 
 #[test]
 fn the_round_trip_lists_have_every_variant() {
