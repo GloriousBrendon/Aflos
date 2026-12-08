@@ -397,7 +397,8 @@ pub(crate) fn chat_actions<'a>(
     if can(Action::Threads) {
         actions.push(flat("Threads", p.text(), Message::ThreadsOpen));
     }
-    if can(Action::DeleteChat) {
+    // A section's channel isn't ours to leave alone.
+    if can(Action::DeleteChat) && kind != ChatKind::Channel {
         actions.push(flat(
             word,
             p.text_muted(),
