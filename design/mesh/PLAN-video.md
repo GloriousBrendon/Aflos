@@ -60,5 +60,5 @@ spec's tests 1–5 in real use.
 mix it in. Aflos: a "with sound" switch in the share picker.
 
 **Task 7 (N5): the soundboard.** `callSound [path, volume]` plays a clip
-into our voice; Aflos keeps a list of clips (add, remove, play) in Settings
-and a soundboard button in the call bar.
+into our voice; a soundboard button in the call bar opens the clips (play,
+add, remove), kept in config.toml.
