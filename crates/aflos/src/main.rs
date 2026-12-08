@@ -318,6 +318,8 @@ struct Session {
     pick_query: String,
     /// An integration's friends view in the chat pane, while open.
     int_friends: Option<integrations::panes::Friends>,
+    /// The pins pane beside an integration chat, while open.
+    pins: Option<integrations::panes::Pins>,
     /// The search pane beside an integration chat, while open.
     search: Option<integrations::panes::Search>,
     /// The threads pane beside an integration chat, while open.
@@ -565,6 +567,7 @@ impl Session {
             pick_query: String::new(),
             threads: None,
             search: None,
+            pins: None,
             int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
@@ -1255,6 +1258,10 @@ enum Message {
     /// section's chats or not, and run it.
     SearchOpen,
     SearchClose,
+    /// The pins pane: open, close; pin or unpin a message (its id).
+    PinsOpen,
+    PinsClose,
+    Pin(String, bool),
     SearchQuery(String),
     SearchEverywhere(bool),
     SearchRun,
@@ -2275,7 +2282,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Some(chat) = session.web_chat.clone()
             {
                 state.integrations.send(chat.network, aflos_integration::Cmd::Threads { chat: chat.id.clone() });
-                session.search = None;
+                (session.search, session.pins) = (None, None);
                 session.threads = Some(integrations::panes::Threads { network: chat.network, chat: chat.id, parent: chat.name, ..Default::default() });
             }
             Task::none()
@@ -2322,9 +2329,33 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(chat) = session.web_chat.clone()
             {
-                session.threads = None;
+                (session.threads, session.pins) = (None, None);
                 session.search = Some(integrations::panes::Search { network: chat.network, chat: chat.id, ..Default::default() });
                 return iced::widget::operation::focus(iced::widget::Id::new(integrations::panes::SEARCH_INPUT));
+            }
+            Task::none()
+        }
+        Message::PinsOpen => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                (session.threads, session.search) = (None, None);
+                state.integrations.send(chat.network, aflos_integration::Cmd::Pins { chat: chat.id.clone() });
+                session.pins = Some(integrations::panes::Pins { network: chat.network, chat: chat.id, ..Default::default() });
+            }
+            Task::none()
+        }
+        Message::PinsClose => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.pins = None;
+            }
+            Task::none()
+        }
+        Message::Pin(message, on) => {
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Some(chat) = session.web_chat.clone()
+            {
+                state.integrations.send(chat.network, aflos_integration::Cmd::Pin { chat: chat.id, message, on });
             }
             Task::none()
         }
@@ -4630,7 +4661,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             ]
             .spacing(l.gaps_out)
             .height(Length::Fill);
-            if let Some(search) = session.search.as_ref().filter(|_| wide) {
+            if let Some(pins) = session.pins.as_ref().filter(|_| wide) {
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::pins(pins, p, l), 300.0, p, l, x));
+            } else if let Some(search) = session.search.as_ref().filter(|_| wide) {
                 panes = panes.push(tile(session, Pane::Members, integrations::panes::search(search, p, l), 300.0, p, l, x));
             } else if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
                 panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), 260.0, p, l, x));
@@ -7085,6 +7118,9 @@ fn message_actions<'a>(
                 "Forward",
                 Message::ForwardStart(id.to_string()),
             ));
+        }
+        if can.contains(&A::Pins) {
+            bar = bar.push(action("📌", "Pin", Message::Pin(id.to_string(), true)));
         }
         if mine && can.contains(&A::Edit) && matches!(message.kind, MessageKind::Text) {
             bar = bar.push(action(

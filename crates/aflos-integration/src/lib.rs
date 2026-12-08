@@ -250,6 +250,17 @@ pub enum Cmd {
         #[serde(default)]
         everywhere: bool,
     },
+    /// A chat's pinned messages, answered with [`Event::Pins`].
+    Pins {
+        chat: String,
+    },
+    /// Pins a message in a chat, or with `on` false unpins it: answered
+    /// with [`Event::Pins`].
+    Pin {
+        chat: String,
+        message: String,
+        on: bool,
+    },
     /// A chat's threads (or a forum's posts), answered with [`Event::Threads`].
     /// A thread opens, and is written in, as a chat of its own.
     Threads {
@@ -453,6 +464,12 @@ pub enum Event {
         hits: Vec<Hit>,
         #[serde(default)]
         total: u64,
+    },
+    /// The answer to [`Cmd::Pins`] and [`Cmd::Pin`]: newest pin first.
+    Pins {
+        chat: String,
+        #[serde(default)]
+        messages: Vec<Message>,
     },
     /// The answer to [`Cmd::Friends`], sent again when they change.
     Friends {
@@ -704,6 +721,7 @@ pub enum Action {
     Threads,
     Friends,
     FindMessages,
+    Pins,
 }
 
 /// What its calls can do.
