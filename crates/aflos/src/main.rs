@@ -327,6 +327,9 @@ struct Session {
     form: Option<FormState>,
     /// A voice note being recorded for an integration chat: where it goes.
     recording: Option<(WebChat, aflos_core::Recorder)>,
+    /// The open Aflos chat's pages: the newest and the older ones scrolled
+    /// up to.
+    mesh_pages: mesh_dm::Pages,
     /// The pins pane beside an integration chat, while open.
     pins: Option<integrations::panes::Pins>,
     /// The search pane beside an integration chat, while open.
@@ -629,6 +632,7 @@ impl Session {
             search: None,
             pins: None,
             recording: None,
+            mesh_pages: mesh_dm::Pages::default(),
             commands: None,
             form: None,
             int_friends: None,
@@ -3769,6 +3773,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             if top {
                 integrations::chats::older(state);
+                mesh_dm::older(state);
             }
             Task::none()
         }
