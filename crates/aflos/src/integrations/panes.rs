@@ -381,6 +381,9 @@ pub(crate) fn chat_actions<'a>(
             press,
         ));
     }
+    if can(Action::FindMessages) {
+        actions.push(flat("Search", p.text(), Message::SearchOpen));
+    }
     if can(Action::Threads) {
         actions.push(flat("Threads", p.text(), Message::ThreadsOpen));
     }
@@ -392,6 +395,57 @@ pub(crate) fn chat_actions<'a>(
         ));
     }
     actions
+}
+
+/// Text input id of the search pane, to focus it on open.
+pub(crate) const SEARCH_INPUT: &str = "int-search";
+
+/// The search pane beside a chat.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Search {
+    pub network: Network,
+    /// The chat it was opened from.
+    pub chat: String,
+    pub query: String,
+    /// Every chat of its section, not just this one.
+    pub everywhere: bool,
+    /// The query last sent, and its answer.
+    pub asked: String,
+    pub busy: bool,
+    pub hits: Vec<aflos_integration::Hit>,
+    pub total: u64,
+}
+
+pub(crate) fn search<'a>(s: &'a Search, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let mut list = column![
+        row![
+            ui::sans("Search", 14.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+            ui::icon_button(ui::Icon::Close, Some(Message::SearchClose), false, p, l),
+        ]
+        .align_y(iced::Alignment::Center),
+        text_input("Search messages", &s.query).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(13).padding([5, 8]),
+        iced::widget::checkbox(s.everywhere).label("Every chat here").on_toggle(Message::SearchEverywhere).size(14).text_size(12),
+    ]
+    .spacing(6);
+    if s.busy {
+        list = list.push(ui::mono("searching…", 11.0, p.text_muted()));
+    } else if !s.asked.is_empty() {
+        list = list.push(ui::mono(format!("{} found", s.total), 11.0, p.text_muted()));
+    }
+    for hit in &s.hits {
+        let m = &hit.message;
+        let when = chrono::DateTime::from_timestamp_millis(m.at_ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        let excerpt: String = m.text.chars().take(240).collect();
+        let line = column![
+            row![ui::sans(m.author.clone(), 13.0, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted())].spacing(6).align_y(iced::Alignment::Center),
+            ui::mono(hit.chat_name.clone(), 10.0, p.text_muted()),
+            iced::widget::text(excerpt).size(13).color(p.text()),
+        ]
+        .spacing(2);
+        let chat = WebChat { network: s.network, id: hit.chat.clone(), name: hit.chat_name.clone(), dm: false };
+        list = list.push(ui::row_button(line, Message::WebChatSelected(chat), false, p, l).padding([6, 8]));
+    }
+    scrollable(list.padding([10, 8])).height(Length::Fill).into()
 }
 
 /// The threads pane beside a chat: its threads (or a forum's posts) and a

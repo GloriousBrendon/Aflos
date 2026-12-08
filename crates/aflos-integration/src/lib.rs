@@ -242,6 +242,14 @@ pub enum Cmd {
         who: String,
         act: FriendAct,
     },
+    /// Messages with `query` in a chat (with `everywhere`, in every chat of
+    /// its section), answered with [`Event::Found`].
+    FindMessages {
+        chat: String,
+        query: String,
+        #[serde(default)]
+        everywhere: bool,
+    },
     /// A chat's threads (or a forum's posts), answered with [`Event::Threads`].
     /// A thread opens, and is written in, as a chat of its own.
     Threads {
@@ -436,6 +444,16 @@ pub enum Event {
     },
     /// The answer to [`Cmd::Profile`].
     Profile(Profile),
+    /// The answer to [`Cmd::FindMessages`]: newest first; `total` how many match
+    /// in all (more than shown, maybe).
+    Found {
+        chat: String,
+        query: String,
+        #[serde(default)]
+        hits: Vec<Hit>,
+        #[serde(default)]
+        total: u64,
+    },
     /// The answer to [`Cmd::Friends`], sent again when they change.
     Friends {
         #[serde(default)]
@@ -473,6 +491,15 @@ pub enum Event {
         #[serde(default)]
         more: bool,
     },
+}
+
+/// A message that matched a search, and the chat it's in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hit {
+    pub chat: String,
+    #[serde(default)]
+    pub chat_name: String,
+    pub message: Message,
 }
 
 /// Someone on the friends view.
@@ -676,6 +703,7 @@ pub enum Action {
     Suggest,
     Threads,
     Friends,
+    FindMessages,
 }
 
 /// What its calls can do.
