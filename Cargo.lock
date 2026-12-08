@@ -80,6 +80,7 @@ dependencies = [
  "aflos-mesh",
  "anyhow",
  "arboard",
+ "ashpd",
  "base64",
  "chrono",
  "dirs",
