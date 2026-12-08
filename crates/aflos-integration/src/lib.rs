@@ -137,6 +137,13 @@ pub enum Cmd {
         message: String,
         emoji: String,
     },
+    /// Takes back our reaction `emoji` (as the message's reactions show it),
+    /// leaving any others we made: for integrations that let us react more
+    /// than once (they list [`Action::Unreact`]).
+    Unreact {
+        message: String,
+        emoji: String,
+    },
     Edit {
         message: String,
         text: String,
@@ -775,6 +782,7 @@ pub enum Action {
     Vote,
     VoiceNotes,
     Interactions,
+    Unreact,
 }
 
 /// What its calls can do.

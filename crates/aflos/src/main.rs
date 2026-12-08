@@ -1545,6 +1545,8 @@ enum Message {
     /// Archive (true) or unarchive an integration's chat.
     ChatArchive(Network, String, bool),
     /// Ask before deleting an integration's chat, then do or don't.
+    /// Take back one reaction of ours (message web id, the reaction).
+    Unreact { id: String, emoji: String },
     ChatDeleteAsk(String),
     ChatDeleteConfirm,
     ChatDeleteCancel,
@@ -3185,6 +3187,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.selected_input = value;
                 apply_audio_devices(session);
+                state.integrations.set_devices(chosen(&session.selected_input), chosen(&session.selected_output));
             }
             Task::none()
         }
@@ -3192,6 +3195,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 session.selected_output = value;
                 apply_audio_devices(session);
+                state.integrations.set_devices(chosen(&session.selected_input), chosen(&session.selected_output));
             }
             Task::none()
         }
@@ -3812,6 +3816,24 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     network,
                     aflos_integration::Cmd::React { message: id, emoji },
                 );
+            }
+            Task::none()
+        }
+        Message::Unreact { id, emoji } => {
+            let Screen::LoggedIn(session) = &mut state.screen else { return Task::none() };
+            let Some(chat) = session.web_chat.clone() else { return Task::none() };
+            if chat.network == Network::Mesh {
+                if let Some(node) = state.mesh.node.as_ref() {
+                    mesh_spaces::react(node, Some(chat.id.as_str()), &id, &emoji, false);
+                }
+            } else if matches!(chat.network, Network::Integration(_)) {
+                let named = session.int_actions.get(&chat.network).is_some_and(|a| a.contains(&aflos_integration::Action::Unreact));
+                let cmd = if named {
+                    aflos_integration::Cmd::Unreact { message: id, emoji }
+                } else {
+                    aflos_integration::Cmd::React { message: id, emoji: String::new() }
+                };
+                state.integrations.send(chat.network, cmd);
             }
             Task::none()
         }
@@ -7278,10 +7300,8 @@ fn message_content<'a>(
                     key: reaction.key.clone(),
                     mine: reaction.mine.clone(),
                 }),
-                (None, Some(id)) => Some(Message::React {
-                    id: id.clone(),
-                    emoji: if reaction.by_me { String::new() } else { reaction.key.clone() },
-                }),
+                (None, Some(id)) if reaction.by_me => Some(Message::Unreact { id: id.clone(), emoji: reaction.key.clone() }),
+                (None, Some(id)) => Some(Message::React { id: id.clone(), emoji: reaction.key.clone() }),
                 (None, None) => None,
             };
             let mine = reaction.by_me;
@@ -8035,6 +8055,11 @@ fn verification_banner<'a>(
 }
 
 /// Pushes the current mic/speaker choice down into the call engine.
+/// A device picker's choice: `None` for the system's default.
+fn chosen(device: &str) -> Option<String> {
+    (device != DEFAULT_DEVICE).then(|| device.to_string())
+}
+
 fn apply_audio_devices(session: &Session) {
     let input =
         (session.selected_input != DEFAULT_DEVICE).then(|| session.selected_input.clone());
