@@ -602,7 +602,7 @@ impl Default for Extras {
             bubble_mine: BubbleColor::Theme,
             bubble_theirs: BubbleColor::Theme,
             bubble_opacity: 85,
-            motion: os_motion(),
+            motion: true,
             motion_speed: 100,
             motion_from_hyprland: true,
             motion_windows: true,
@@ -626,21 +626,6 @@ impl Extras {
             fade: self.motion_fade,
         }
     }
-}
-
-/// Whether the desktop animates windows: Windows' "Animation effects"
-/// setting. Only a config with no `motion` key yet takes it.
-fn os_motion() -> bool {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
-        let mut on: i32 = 1;
-        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to `on`.
-        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
-        ok == 0 || on != 0
-    }
-    #[cfg(not(windows))]
-    true
 }
 
 impl Density {
