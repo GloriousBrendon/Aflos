@@ -366,11 +366,11 @@ fn load_pictures(state: &mut App, network: Network) {
     let Some((_, live)) = state.integrations.by_network(network) else {
         return;
     };
-    let keys = live.chats.sections.iter().flat_map(|s| {
+    let keys = live.chats.me_avatar.iter().chain(live.chats.sections.iter().flat_map(|s| {
         s.icon
             .iter()
             .chain(s.chats.iter().filter_map(|c| c.avatar.as_ref()))
-    });
+    }));
     for key in keys {
         let url = chats::url(network, aflos_integration::FetchForm::Original, key);
         if crate::wants(&mut session.avatars, crate::cache::Kind::Avatar, &url) {
@@ -989,7 +989,26 @@ pub(crate) fn rail_tiles<'a>(
             .into(),
         ];
     }
-    live.chats
+    // Join a server by its invite, first under its logo.
+    let joins = live
+        .hello
+        .as_ref()
+        .is_some_and(|h| h.supports.actions.contains(&aflos_integration::Action::JoinByLink));
+    let join = joins.then(|| {
+        tooltip(
+            crate::rail_tile(
+                ui::icon(ui::Icon::Plus, 18.0, color),
+                false,
+                Some(Message::OpenJoinServer(network)),
+                p,
+                l,
+            ),
+            container(text(format!("Join a {name} server")).size(12).color(p.text())).padding([4, 8]),
+            tooltip::Position::Right,
+        )
+        .into()
+    });
+    join.into_iter().chain(live.chats
         .sections
         .iter()
         .filter(|s| !s.home)
@@ -1033,7 +1052,7 @@ pub(crate) fn rail_tiles<'a>(
                 tooltip::Position::Right,
             )
             .into()
-        })
+        }))
         .collect()
 }
 

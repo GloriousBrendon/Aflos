@@ -86,8 +86,14 @@ pub(crate) fn section_pane<'a>(
         .integrations
         .id_of(network)
         .map(super::rescue::handling);
-    let footer = user_panel(session, super::calls::in_voice(state), p, l);
     let live = state.integrations.by_network(network).map(|(_, live)| live);
+    // You on its network, once it says who that is.
+    let own = live.and_then(|l| {
+        let name = l.chats.me_name.as_deref()?;
+        let url = l.chats.me_avatar.as_deref().map(|k| chats::url(network, FetchForm::Original, k));
+        Some((network, name, crate::web_picture(session, url.as_deref())))
+    });
+    let footer = user_panel(session, super::calls::in_voice(state), own, p, l);
     let found = live.and_then(|live| live.chats.sections.iter().find(|s| s.id == section));
     let name = found.map_or("", |s| s.name.as_str());
     let count = found.map_or(0, |s| s.chats.len());

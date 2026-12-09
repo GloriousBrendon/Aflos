@@ -878,6 +878,12 @@ pub struct Chats {
     /// Our own id there.
     #[serde(default)]
     pub me: String,
+    /// Our own name there, for the panel under its chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub me_name: Option<String>,
+    /// A [`Cmd::Fetch`] key for our own picture there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub me_avatar: Option<String>,
     pub sections: Vec<Section>,
 }
 
