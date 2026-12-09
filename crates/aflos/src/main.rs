@@ -428,6 +428,23 @@ struct Session {
     overlay: Option<Overlay>,
     /// The open dialog's pop-in, restarted whenever a different one opens.
     overlay_anim: iced::animation::Animation<bool>,
+    /// Each pane's border fading to or from the accent, by `Pane`.
+    focus_anim: [iced::animation::Animation<bool>; 4],
+    /// The channel and chat panes sliding in after a space switch, and
+    /// which way (-1 or 1, from the rail order).
+    space_anim: iced::animation::Animation<bool>,
+    space_dir: f32,
+    /// A side pane (members, pins, search, threads) growing in.
+    side_anim: iced::animation::Animation<bool>,
+    /// Settings swapping in over the shell.
+    settings_anim: iced::animation::Animation<bool>,
+    /// The hovered message's action bar fading in.
+    hover_anim: iced::animation::Animation<bool>,
+    /// The message that just arrived live, and when: it rises in.
+    entering: Option<(String, std::time::Instant)>,
+    /// Images that just finished downloading, and when: they fade in.
+    /// Empty with fades off.
+    image_at: HashMap<String, std::time::Instant>,
     /// Our note on the open profile card (P2), being typed.
     card_note: String,
     /// Avatar thumbnails by media key; `None` while loading.
@@ -709,6 +726,14 @@ impl Session {
             images: HashMap::new(),
             overlay: None,
             overlay_anim: iced::animation::Animation::new(true),
+            focus_anim: [Pane::Rail, Pane::Channels, Pane::Chat, Pane::Members].map(|pane| iced::animation::Animation::new(pane == Pane::Chat)),
+            space_anim: iced::animation::Animation::new(true),
+            space_dir: 1.0,
+            side_anim: iced::animation::Animation::new(true),
+            settings_anim: iced::animation::Animation::new(true),
+            hover_anim: iced::animation::Animation::new(true),
+            entering: None,
+            image_at: HashMap::new(),
             int_history: Default::default(),
             card_note: String::new(),
             avatars: HashMap::new(),
@@ -876,7 +901,19 @@ fn rain_running(state: &App) -> bool {
 /// Whether frames should run: an animation is under way and the window is
 /// open and still. Motion off never starts one, so this stays false.
 fn motion_running(state: &App) -> bool {
-    state.motion_until.is_some_and(|until| state.now < until) && !state.minimized && !state.moving
+    let busy = state.motion_until.is_some_and(|until| state.now < until) || state.motion.layers.on && typing_shown(state);
+    busy && !state.minimized && !state.moving
+}
+
+/// Whether the open chat shows someone typing: its dots pulse while it does.
+fn typing_shown(state: &App) -> bool {
+    let Screen::LoggedIn(s) = &state.screen else { return false };
+    match &s.web_chat {
+        Some(c) if c.network == Network::Mesh => !mesh_dm::typing(state, &c.id).is_empty(),
+        Some(c) if matches!(c.network, Network::Integration(_)) => !integrations::typing(state, c.network, &c.id).is_empty(),
+        Some(_) => false,
+        None => s.selected_room.as_ref().and_then(|r| s.typing.get(r)).is_some_and(|names| !names.is_empty()),
+    }
 }
 
 /// Re-reads the motion timings after the config or Rice page changed.
@@ -885,6 +922,101 @@ fn refresh_motion(state: &mut App) {
     state.motion = motion::Motion::resolve(state.motion_conf.as_ref(), state.extras.motion());
     if !state.extras.motion {
         state.motion_until = None;
+    }
+}
+
+/// What the shell shows, before and after a message, so `step` can start
+/// the animations for whatever changed.
+#[derive(PartialEq)]
+struct Marks {
+    overlay: Option<std::mem::Discriminant<Overlay>>,
+    focused: Pane,
+    /// The rail selection, and its place on the rail.
+    space: (String, usize),
+    /// Which side pane is open: 0 none, then pins, search, threads, members.
+    side: u8,
+    settings: bool,
+    hovered: Option<String>,
+    /// The open chat and its newest message, to spot one arriving live.
+    newest: (String, Option<String>),
+    /// The newest toast and when it went up (a repeat restarts its clock).
+    toast: Option<(u64, std::time::Instant)>,
+}
+
+impl Marks {
+    fn of(state: &App) -> Option<Self> {
+        let Screen::LoggedIn(s) = &state.screen else { return None };
+        let at = s.groups.iter().position(|g| g.id() == s.active_space.as_ref()).unwrap_or(0);
+        // ponytail: Mesh spaces and integration sections slide forward; order them on the rail if it matters.
+        let at = at + usize::from(s.active_mesh_space.is_some() || s.active_section.is_some()) * s.groups.len();
+        let side = match () {
+            _ if s.pins.is_some() => 1,
+            _ if s.search.is_some() => 2,
+            _ if s.threads.is_some() => 3,
+            _ if s.show_members => 4,
+            _ => 0,
+        };
+        Some(Self {
+            overlay: s.overlay.as_ref().map(std::mem::discriminant),
+            focused: s.focused,
+            space: (format!("{:?}{:?}{:?}", s.active_space, s.active_mesh_space, s.active_section), at),
+            side,
+            settings: s.show_settings,
+            hovered: s.hovered.clone(),
+            newest: (format!("{:?}{:?}", s.selected_room, s.web_chat.as_ref().map(|c| &c.id)), s.timeline.last().and_then(hover_id)),
+            toast: s.toasts.back().map(|t| (t.id, t.at)),
+        })
+    }
+}
+
+/// Starts each animation whose state changed (UI-POLISH §1.8). With motion
+/// off the specs are off, so these all sit at their end state.
+fn start_motion(state: &mut App, before: &Marks, after: &Marks) {
+    if before == after {
+        return;
+    }
+    let m = state.motion;
+    let mut started = Vec::new();
+    let Screen::LoggedIn(s) = &mut state.screen else { return };
+    let now = std::time::Instant::now();
+    if after.overlay.is_some() && after.overlay != before.overlay {
+        s.overlay_anim = m.windows_in.anim(false).go(true, now);
+        started.push(m.windows_in);
+    }
+    if after.focused != before.focused {
+        s.focus_anim[before.focused as usize] = m.border.anim(true).go(false, now);
+        s.focus_anim[after.focused as usize] = m.border.anim(false).go(true, now);
+        started.push(m.border);
+    }
+    if after.space.0 != before.space.0 {
+        s.space_dir = if after.space.1 < before.space.1 { -1.0 } else { 1.0 };
+        s.space_anim = m.workspaces.anim(false).go(true, now);
+        started.push(m.workspaces);
+    }
+    // ponytail: a closing side pane goes at once; keep it to animate out if that jars.
+    if after.side != 0 && after.side != before.side {
+        s.side_anim = m.windows_in.anim(false).go(true, now);
+        started.push(m.windows_in);
+    }
+    if after.settings != before.settings {
+        s.settings_anim = m.windows_in.anim(false).go(true, now);
+        started.push(m.windows_in);
+    }
+    if after.hovered.is_some() && after.hovered != before.hovered {
+        s.hover_anim = m.fade.anim(false).go(true, now);
+        started.push(m.fade);
+    }
+    // Only a message that arrives in the open chat: never a chat switch,
+    // a first load or older history (that leaves the newest alone).
+    if after.newest.0 == before.newest.0 && before.newest.1.is_some() && after.newest.1 != before.newest.1 {
+        s.entering = after.newest.1.clone().map(|id| (id, now));
+        started.push(m.layers);
+    }
+    if after.toast.is_some() && after.toast != before.toast {
+        started.push(m.fade);
+    }
+    for spec in started {
+        animate(state, spec);
     }
 }
 
@@ -1236,8 +1368,19 @@ fn drawn_image(session: &Session, key: &str) -> Option<iced::widget::Image<iced:
         let region = iced::Rectangle { x: i % anim.cols * w, y: i / anim.cols * h, width: w, height: h };
         return Some(iced::widget::image(anim.sheet.clone()).crop(region));
     }
-    session.images.get(key)?.as_ref().map(|handle| iced::widget::image(handle.clone()))
+    let image = session.images.get(key)?.as_ref().map(|handle| iced::widget::image(handle.clone()))?;
+    // Fades in over its placeholder once it's downloaded.
+    Some(match session.image_at.get(key) {
+        Some(at) => {
+            let (m, now) = motion::clock();
+            image.opacity(motion::since(*at, &m.fade, now))
+        }
+        None => image,
+    })
 }
+
+/// How long a downloaded image's fade-in start is kept (well past any fade).
+const IMAGE_FADE_KEEP: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether `key` still needs downloading into `map`: false when it's there
 /// already or was on disk (loaded now); otherwise it's marked loading.
@@ -1980,19 +2123,12 @@ fn front_form(state: &App) -> Option<(&'static str, &'static str)> {
 }
 
 fn step(state: &mut App, message: Message) -> Task<Message> {
-    let shown = |state: &App| match &state.screen {
-        Screen::LoggedIn(session) => session.overlay.as_ref().map(std::mem::discriminant),
-        Screen::Booting => None,
-    };
-    let before = shown(state);
+    // Clock ticks change nothing the shell shows: skip the snapshot.
+    let clock = matches!(message, Message::Frame(_) | Message::Tick | Message::MediaTick);
+    let before = (!clock).then(|| Marks::of(state)).flatten();
     let task = handle(state, message);
-    // A different dialog opened: pop it in.
-    if shown(state).is_some_and(|now| Some(now) != before) {
-        let spec = state.motion.windows_in;
-        let now = animate(state, spec);
-        if let Screen::LoggedIn(session) = &mut state.screen {
-            session.overlay_anim = spec.anim().go(true, now);
-        }
+    if let (Some(before), Some(after)) = (before, Marks::of(state).filter(|_| !clock)) {
+        start_motion(state, &before, &after);
     }
     sync_ringer(state);
     // A quiet "Saved." for a settings change; repeats only restart its clock.
@@ -2252,6 +2388,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     Ok(bytes) => {
                         cache::put(cache::Kind::Media, &key, &bytes);
                         show_image(&mut session.images, &mut session.animations, &key, bytes);
+                        if state.motion.fade.on {
+                            let now = std::time::Instant::now();
+                            session.image_at.retain(|_, at| now.duration_since(*at) < IMAGE_FADE_KEEP);
+                            session.image_at.insert(key, now);
+                            let spec = state.motion.fade;
+                            animate(state, spec);
+                        }
                     }
                     Err(err) => {
                         // Leave it out of the cache so the next timeline load retries.
@@ -5116,6 +5259,7 @@ fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
 }
 
 fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
+    motion::set_clock(state.motion, state.now);
     let content = match &state.screen {
         _ if !mesh_ui::open(state) => mesh_ui::view(state),
         Screen::Booting => center_text("Starting…"),
@@ -5208,33 +5352,42 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
     // narrow windows and leave the chat usable.
     responsive(move |size| {
         let wide = size.width > theme::WIDE;
+        let swap = motion::progress(&session.settings_anim, &state.motion.windows_in, state.now);
         let panes: Element<'_, Message> = if session.show_settings {
-            settings_shell(session, state, size.width)
+            // Swaps in rising 12 px out of the background.
+            motion::shift(settings_shell(session, state, size.width), 1.0, iced::Vector::new(0.0, (1.0 - swap) * SWAP_RISE), swap, p.background(), 0.0)
         } else {
             let rail = rail_view(session, state, p, l, x.show_network_tags);
+            // After a space switch the channel and chat contents slide in from the side travelled to.
+            let t = motion::progress(&session.space_anim, &state.motion.workspaces, state.now);
+            let slide = |content: Element<'a, Message>| {
+                motion::shift(content, 1.0, iced::Vector::new(session.space_dir * (1.0 - t) * SPACE_SLIDE, 0.0), t, p.surface(), 0.0)
+            };
             let mut panes = row![
-                tile(session, Pane::Rail, rail, theme::RAIL_W + 2.0 * l.border_size, p, l, x),
-                tile(session, Pane::Channels, channel_pane(session, state, p, l), theme::CHANNELS_W, p, l, x),
-                tile(session, Pane::Chat, chat_pane(session, state), 0.0, p, l, x),
+                tile(session, state, Pane::Rail, rail, theme::RAIL_W + 2.0 * l.border_size),
+                tile(session, state, Pane::Channels, slide(channel_pane(session, state, p, l)), theme::CHANNELS_W),
+                tile(session, state, Pane::Chat, slide(chat_pane(session, state)), 0.0),
             ]
             .spacing(l.gaps_out)
             .height(Length::Fill);
+            // A side pane grows to its width as it opens (the pane clips).
+            let grow = motion::progress(&session.side_anim, &state.motion.windows_in, state.now);
             if let Some(pins) = session.pins.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::pins(pins, p, l), theme::SIDE_W, p, l, x));
+                panes = panes.push(tile(session, state, Pane::Members, integrations::panes::pins(pins, p, l), theme::SIDE_W * grow));
             } else if let Some(search) = session.search.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::search(search, p, l), theme::SIDE_W, p, l, x));
+                panes = panes.push(tile(session, state, Pane::Members, integrations::panes::search(search, p, l), theme::SIDE_W * grow));
             } else if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), theme::SIDE_W, p, l, x));
+                panes = panes.push(tile(session, state, Pane::Members, integrations::panes::threads(threads, session, p, l), theme::SIDE_W * grow));
             } else if session.show_members && session.selected_room.is_some() && wide {
                 let members = member_pane(session, p, x.show_network_tags);
-                panes = panes.push(tile(session, Pane::Members, members, theme::MEMBERS_W, p, l, x));
+                panes = panes.push(tile(session, state, Pane::Members, members, theme::MEMBERS_W * grow));
             } else if let Some(members) = session
                 .active_section
                 .as_ref()
                 .filter(|_| session.show_members && wide)
                 .and_then(|(n, s)| integrations::panes::members(session, state, *n, s, p, l))
             {
-                panes = panes.push(tile(session, Pane::Members, members, theme::MEMBERS_W, p, l, x));
+                panes = panes.push(tile(session, state, Pane::Members, members, theme::MEMBERS_W * grow));
             }
             panes.into()
         };
@@ -5307,6 +5460,10 @@ fn toasts_view<'a>(toasts: &std::collections::VecDeque<Toast>, p: &theme::Palett
             border: iced::border::rounded(radius).color(edge).width(ui::HAIRLINE),
             ..container::Style::default()
         });
+        // Rises 8 px and fades in.
+        let (m, now) = motion::clock();
+        let t = motion::since(toast.at, &m.fade, now);
+        let chip = motion::shift(chip, 1.0, iced::Vector::new(0.0, (1.0 - t) * ENTER_RISE), t, p.background(), l.control_radius());
         list = list.push(mouse_area(chip).on_press(Message::DismissToast(toast.id)));
     }
     container(list)
@@ -5559,21 +5716,22 @@ fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
+/// How far a live message and a toast rise as they come in.
+const ENTER_RISE: f32 = 8.0;
+
+/// How far the chat panes slide on a space switch, and settings rise as they swap in.
+const SPACE_SLIDE: f32 = 24.0;
+const SWAP_RISE: f32 = 12.0;
+
 /// One focusable pane of the tiled shell; `width` 0 fills the rest.
-fn tile<'a>(
-    session: &Session,
-    pane: Pane,
-    content: Element<'a, Message>,
-    width: f32,
-    p: &theme::Palette,
-    l: &theme::Layout,
-    x: &theme::Extras,
-) -> Element<'a, Message> {
+fn tile<'a>(session: &Session, state: &App, pane: Pane, content: Element<'a, Message>, width: f32) -> Element<'a, Message> {
+    let (p, l) = (&state.palette, &state.layout);
     let width = if width > 0.0 { Length::Fixed(width) } else { Length::Fill };
     let focused = session.focused == pane;
+    let focus = motion::progress(&session.focus_anim[pane as usize], &state.motion.border, state.now);
     // Any press inside focuses it, on a button or list too.
     ui::on_any_press(
-        ui::pane(content, focused, p, l, x.translucent_panes)
+        ui::pane(content, focus, p, l, state.extras.translucent_panes)
             .width(width)
             .height(Length::Fill),
         (!focused).then_some(Message::FocusPane(pane)),
@@ -5687,7 +5845,7 @@ fn top_bar<'a>(
             .spacing(12)
             .align_y(iced::Alignment::Center)
             .padding([6, 10]),
-        false,
+        0.0,
         p,
         l,
         translucent,
@@ -7194,6 +7352,15 @@ fn timeline_view<'a>(
     let mut previous_day: Option<chrono::NaiveDate> = None;
     let mut previous_sender: Option<&OwnedUserId> = None;
 
+    // A message that just arrived rises 8 px and fades in.
+    let (m, now) = motion::clock();
+    let rise = |message: &TimelineMessage, row: Element<'a, Message>| match &session.entering {
+        Some((id, at)) if hover_id(message).as_ref() == Some(id) => {
+            let t = motion::since(*at, &m.layers, now);
+            motion::shift(row, 1.0, iced::Vector::new(0.0, (1.0 - t) * ENTER_RISE), t, p.surface(), 0.0)
+        }
+        _ => row,
+    };
     for message in &session.timeline {
         let local: Option<DateTime<Local>> =
             Local.timestamp_millis_opt(message.timestamp_ms as i64).single();
@@ -7242,21 +7409,13 @@ fn timeline_view<'a>(
         let irc = density == theme::Density::Irc;
         if x.bubbles && !irc {
             let first = day_changed || previous_sender != Some(&message.sender);
-            list = list.push(bubble_row(
-                message,
-                session,
-                first,
-                &time_label,
-                density,
-                x,
-                (p, l),
-            ));
+            list = list.push(rise(message, bubble_row(message, session, first, &time_label, density, x, (p, l))));
             previous_sender = Some(&message.sender);
             continue;
         }
         let content = message_content(message, session, irc, x.plain_text_mode, true, p, l);
         let name_color = if is_me { p.accent() } else { p.text_bright() };
-        list = list.push(match density {
+        list = list.push(rise(message, match density {
             theme::Density::Cozy => {
                 // A new author (or a new day) starts a group with avatar + header;
                 // their next messages sit under it.
@@ -7311,7 +7470,7 @@ fn timeline_view<'a>(
             ]
             .spacing(8)
             .into(),
-        });
+        }));
 
         previous_sender = Some(&message.sender);
     }
@@ -7780,6 +7939,13 @@ fn hover_id(message: &TimelineMessage) -> Option<String> {
 
 /// The hover bar for `id`, when it's hovered or its reaction picker is open.
 fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a theme::Palette, l: &theme::Layout) -> Option<Element<'a, Message>> {
+    let bar = hover_bar_inner(message, id, session, p, l)?;
+    let (m, now) = motion::clock();
+    let t = motion::progress(&session.hover_anim, &m.fade, now);
+    Some(motion::shift(bar, 1.0, iced::Vector::ZERO, t, p.surface(), l.control_radius()))
+}
+
+fn hover_bar_inner<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a theme::Palette, l: &theme::Layout) -> Option<Element<'a, Message>> {
     let picking = session.reacting.as_deref() == Some(id);
     if !picking && session.hovered.as_deref() != Some(id) || !last_part(session, message) {
         return None;
@@ -8389,7 +8555,11 @@ fn typing_line<'a>(names: &[String], p: &theme::Palette) -> Element<'a, Message>
     } else {
         names.join(", ")
     };
-    row![ui::mono(who, 11.0, net_color(Network::Matrix, p)), ui::mono(verb, 11.0, p.text_muted())].into()
+    // The "…" pulses while it shows.
+    let (m, now) = motion::clock();
+    let dots = theme::alpha(p.text_muted(), motion::pulse(&m.layers, now));
+    let verb = verb.trim_end_matches('…');
+    row![ui::mono(who, 11.0, net_color(Network::Matrix, p)), ui::mono(verb, 11.0, p.text_muted()), ui::mono("…", 11.0, dots)].into()
 }
 
 fn day_label(day: chrono::NaiveDate) -> String {
@@ -8543,35 +8713,19 @@ fn settings_shell<'a>(session: &'a Session, state: &'a App, width: f32) -> Eleme
     let (p, l, x) = (&state.palette, &state.layout, &state.extras);
     let wide = width > theme::WIDE;
     let mut panes = row![
-        tile(
-            session,
-            Pane::Channels,
-            settings_nav(session, state, p, l),
-            theme::SETTINGS_NAV_W,
-            p,
-            l,
-            x
-        ),
-        tile(
-            session,
-            Pane::Chat,
-            settings_page(session, state, width),
-            0.0,
-            p,
-            l,
-            x
-        ),
+        tile(session, state, Pane::Channels, settings_nav(session, state, p, l), theme::SETTINGS_NAV_W),
+        tile(session, state, Pane::Chat, settings_page(session, state, width), 0.0),
     ]
     .spacing(l.gaps_out)
     .height(Length::Fill);
     if session.settings_page == SettingsPage::Accounts {
-        panes = panes.push(ui::pane(accounts::panel(state), true, p, l, x.translucent_panes).height(Length::Fill));
+        panes = panes.push(ui::pane(accounts::panel(state), 1.0, p, l, x.translucent_panes).height(Length::Fill));
     }
     if session.settings_page == SettingsPage::Rice && wide {
         panes = panes.push(
             column![
-                ui::pane(rice_preview(p, l), false, p, l, x.translucent_panes).width(Length::Fill),
-                ui::pane(rice_export(state), false, p, l, x.translucent_panes)
+                ui::pane(rice_preview(p, l), 0.0, p, l, x.translucent_panes).width(Length::Fill),
+                ui::pane(rice_export(state), 0.0, p, l, x.translucent_panes)
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
@@ -10463,6 +10617,24 @@ mod tests {
         let (spec, now) = (app.motion.windows_in, app.now);
         let open = motion::progress(&signed_in(&mut app).overlay_anim, &spec, now);
         assert_eq!(open, 1.0, "and the dialog draws at its end state");
+        // Nor for focus, a space switch or settings.
+        let _ = update(&mut app, Message::Escape);
+        let _ = update(&mut app, Message::FocusPane(Pane::Channels));
+        let _ = update(&mut app, Message::ToggleSettings);
+        assert!(!motion_running(&app) && app.motion_until.is_none());
+        let (m, now) = (app.motion, app.now);
+        let s = signed_in(&mut app);
+        for pane in [Pane::Rail, Pane::Channels, Pane::Chat, Pane::Members] {
+            let lit = if pane == s.focused { 1.0 } else { 0.0 };
+            assert_eq!(motion::progress(&s.focus_anim[pane as usize], &m.border, now), lit, "{pane:?}");
+        }
+        assert_eq!(motion::progress(&s.settings_anim, &m.windows_in, now), 1.0);
+        // With motion on, moving focus fades the borders.
+        let _ = update(&mut app, Message::ToggleSettings);
+        app.extras.motion = true;
+        refresh_motion(&mut app);
+        let _ = update(&mut app, Message::FocusPane(Pane::Rail));
+        assert!(motion_running(&app), "a border fade runs frames");
     }
 
     #[test]

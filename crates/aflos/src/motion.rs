@@ -64,9 +64,9 @@ impl Spec {
         Self { on: true, ms, curve, popin }
     }
 
-    /// A fresh animation for this spec, at rest and closed.
-    pub fn anim(&self) -> Animation<bool> {
-        Animation::new(false).duration(Duration::from_millis(u64::from(self.ms))).easing(Easing::Linear)
+    /// An animation for this spec, at rest at `from`.
+    pub fn anim(&self, from: bool) -> Animation<bool> {
+        Animation::new(from).duration(Duration::from_millis(u64::from(self.ms))).easing(Easing::Linear)
     }
 }
 
@@ -195,6 +195,46 @@ impl Motion {
         }
     }
 }
+
+thread_local! {
+    /// The timings and time this frame draws at, set by `view`.
+    static CLOCK: std::cell::Cell<Option<(Motion, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Publishes this frame's timings and time to the view code under it.
+/// ponytail: a thread-local, as views build on one thread; pass it down if that changes.
+pub fn set_clock(motion: Motion, now: Instant) {
+    CLOCK.set(Some((motion, now)));
+}
+
+/// The timings and time this frame draws at; everything at rest before `set_clock`.
+pub fn clock() -> (Motion, Instant) {
+    let off = Switches { on: false, speed: 100, follow: false, windows: false, workspaces: false, border: false, fade: false };
+    CLOCK.get().unwrap_or_else(|| (Motion::resolve(None, off), Instant::now()))
+}
+
+/// 0..1 through `spec`'s curve for something that started at `at`; 1 when the group is off.
+pub fn since(at: Instant, spec: &Spec, now: Instant) -> f32 {
+    if !spec.on || spec.ms == 0 {
+        return 1.0;
+    }
+    let t = now.saturating_duration_since(at).as_secs_f32() * 1000.0 / spec.ms as f32;
+    if t >= 1.0 { 1.0 } else { spec.curve.ease(t) }
+}
+
+/// A pulse from 0.35 to 1 and back every `PULSE` (typing dots and the like),
+/// or 1 when small animations are off.
+pub fn pulse(spec: &Spec, now: Instant) -> f32 {
+    static EPOCH: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    if !spec.on {
+        return 1.0;
+    }
+    let phase = now.saturating_duration_since(*EPOCH).as_secs_f32() / PULSE.as_secs_f32();
+    0.675 + 0.325 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// One typing-dots pulse.
+pub const PULSE: Duration = Duration::from_millis(1200);
 
 /// 0..1 for `anim` through `spec`'s curve: at its end state at once when
 /// the group is off. Closing runs the curve backwards.
@@ -337,5 +377,18 @@ mod tests {
         // ease-in-out is symmetric about the middle.
         let css = Curve::new(0.42, 0.0, 0.58, 1.0);
         assert!((css.ease(0.5) - 0.5).abs() < 1e-3 && css.ease(0.25) < 0.25);
+    }
+
+    #[test]
+    fn since_and_pulse_rest_when_off() {
+        let mut spec = Motion::default().fade;
+        let now = Instant::now();
+        assert!(since(now, &spec, now) < 0.01, "just started");
+        assert_eq!(since(now, &spec, now + Duration::from_secs(1)), 1.0, "done");
+        let p = pulse(&spec, now);
+        assert!((0.35..=1.0).contains(&p));
+        spec.on = false;
+        assert_eq!(since(now, &spec, now), 1.0);
+        assert_eq!(pulse(&spec, now), 1.0);
     }
 }
