@@ -613,7 +613,10 @@ pub(crate) fn voice_row<'a>(
         if here && mesh.my_id().as_deref() != Some(id.as_str()) {
             who = who.push(volume_slider(mesh, id, 90.0));
         }
-        let who = who.spacing(6).align_y(iced::Alignment::Center).padding(iced::Padding {
+        // Full width, so the hover bar spans the row.
+        let who = who.spacing(6).align_y(iced::Alignment::Center).width(Length::Fill).padding(iced::Padding {
+            top: 2.0,
+            bottom: 2.0,
             left: 32.0,
             ..iced::Padding::ZERO
         });
