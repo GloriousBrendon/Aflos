@@ -53,8 +53,19 @@ pub(crate) fn sender(m: &TimelineMessage) -> Option<Person> {
 }
 
 /// Makes `content` open `who`'s menu on a right-click.
+/// Lit with a faint bar while the pointer is on them, so it's plain whose
+/// volume or menu you're about to reach (a voice room's people, say).
 pub(crate) fn on_right<'a>(content: impl Into<Element<'a, Message>>, who: Person) -> Element<'a, Message> {
-    mouse_area(content).on_right_press(Message::People(Msg::Open(who))).into()
+    // Drawn over the row (`hover` passes clicks through), so it's see-through.
+    let bar = container(Space::new()).width(Length::Fill).height(Length::Fill).style(|t: &IcedTheme| {
+        let ink = t.palette().text;
+        container::Style {
+            background: Some(iced::Color { a: 0.08, ..ink }.into()),
+            border: iced::border::rounded(6),
+            ..container::Style::default()
+        }
+    });
+    mouse_area(iced::widget::hover(content, bar)).on_right_press(Message::People(Msg::Open(who))).into()
 }
 
 pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
