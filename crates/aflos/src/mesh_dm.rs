@@ -133,6 +133,24 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
         } else if !m.text.is_empty() || m.attachments.is_empty() {
             rows.timeline.push(row(m.text.clone(), MessageKind::Text));
         }
+        // Its sender's link preview: a card, its picture from the bytes that
+        // came (readers never contact the site, SPEC-link-previews).
+        if let Some(e) = &m.embed {
+            let card = aflos_core::CardInfo {
+                title: if e.title.is_empty() { e.url.clone() } else { e.title.clone() },
+                url: Some(e.url.clone()),
+                text: e.description.clone(),
+                above: e.site.clone(),
+                ..Default::default()
+            };
+            rows.timeline.push(row(card.title.clone(), MessageKind::Card(Box::new(card))));
+            if let Some(bytes) = e.image.as_deref().and_then(unhex).filter(|b| fits(b, PREVIEW_MAX_SIDE)) {
+                let key = format!("mesh-embed:{}", m.id);
+                rows.previews.push((key.clone(), bytes));
+                let image = aflos_core::ImageInfo { media: MediaRef::web(key), width: None, height: None, size: None, full: None };
+                rows.timeline.push(row(String::new(), MessageKind::Image(image)));
+            }
+        }
         // The quote above the first row, the reactions under the last.
         if let Some(first) = rows.timeline.get_mut(first) {
             first.reply_to = quote;
@@ -424,7 +442,7 @@ fn show_in_folder(path: &std::path::Path) -> std::io::Result<()> {
 const PREVIEW_BYTES: usize = 16 * 1024;
 
 /// A picture's preview: a small JPEG, shrunk until it fits.
-fn preview_of(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn preview_of(data: &[u8]) -> Option<Vec<u8>> {
     let picture = image::load_from_memory(data).ok()?;
     [320, 200, 120].into_iter().find_map(|side| {
         let mut jpeg = Vec::new();
@@ -766,6 +784,7 @@ mod tests {
             pinned: false,
             poll: None,
             votes: Vec::new(),
+            embed: None,
         }
     }
 

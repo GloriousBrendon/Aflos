@@ -294,6 +294,23 @@ pub struct DmMessage {
     pub poll: Option<Poll>,
     #[serde(default)]
     pub votes: Vec<Vote>,
+    /// A link preview its sender fetched (SPEC-link-previews).
+    #[serde(default)]
+    pub embed: Option<Embed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Embed {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub site: String,
+    /// A small JPEG, hex-encoded.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -925,6 +942,17 @@ impl Node {
     /// Pins or unpins a message (SPEC-pins); answers with `DmMessages`.
     pub fn dm_pin(&self, message: &str, on: bool) {
         self.call("dmPin", &[message, if on { "true" } else { "false" }]);
+    }
+    /// Sends a line with a link preview we fetched (`embed`, JSON: url,
+    /// title, description, site, image as hex); answers as `dm_send`.
+    pub fn dm_send_embed(&self, chat: &str, text: &str, reply_to: Option<&str>, embed: &str) {
+        self.call("dmSendEmbed", &[chat, text, reply_to.unwrap_or(""), embed]);
+    }
+    /// A channel's line with a link preview, as `space_send`.
+    pub fn space_send_embed(&self, space: &str, channel: &str, text: &str, reply_to: Option<&str>, embed: &str, mentions: &[String]) {
+        let mut args = vec![space, channel, text, reply_to.unwrap_or(""), embed];
+        args.extend(mentions.iter().map(String::as_str));
+        self.call("spaceSendEmbed", &args);
     }
     /// Sends a poll (SPEC-polls): its text, then the poll; answers with
     /// `DmMessages`, or `Error` (`bad-args` past the limits).

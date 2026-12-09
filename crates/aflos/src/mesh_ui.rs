@@ -139,6 +139,8 @@ pub(crate) struct Mesh {
     pub keys: crate::hotkeys::Keys,
     /// Hide my IP is on (config.toml's `hide_ip`).
     pub hide_ip: bool,
+    /// Fetch previews of links we send (SPEC-link-previews LP1; off).
+    pub link_previews: bool,
     /// Calls' input volume in percent (config.toml's `input_volume`).
     pub input_volume: u32,
     /// Calls' processing, as set in Voice & audio (SPEC-audio A3).

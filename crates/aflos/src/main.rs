@@ -9,6 +9,7 @@ mod checkpoint;
 mod fx_ui;
 mod hotkeys;
 mod integrations;
+mod link_preview;
 mod mesh_calls;
 mod mesh_dm;
 mod mesh_spaces;
@@ -1437,6 +1438,10 @@ enum Message {
     Fx(fx_ui::Msg),
     /// The Hide my IP switch (SPEC-connection-privacy P6).
     MeshHideIp(bool),
+    /// The Link previews switch (SPEC-link-previews LP1).
+    MeshLinkPreviews(bool),
+    /// A line to send once its link's preview is fetched (or failed).
+    MeshSendWith(WebChat, String, Option<String>, Option<link_preview::Embed>),
     SoundsEnabled(bool),
     SoundVolume(f32),
     /// The volume slider let go: save it.
@@ -1674,6 +1679,7 @@ fn boot() -> (App, Task<Message>) {
     app.mesh.keys.mute = config.mute_key.clone();
     app.mesh.keys.ptt = config.ptt_key.clone().unwrap_or_else(|| hotkeys::DEFAULT_PTT.to_string());
     app.mesh.hide_ip = config.hide_ip;
+    app.mesh.link_previews = config.link_previews;
     app.mesh.input_volume = config.input_volume.unwrap_or(100).min(200);
     app.mesh.audio = mesh_ui::AudioPrefs::from_config(&config);
     app.mesh.profile.autoplay = config.autoplay_songs;
@@ -1941,6 +1947,21 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             profile_ui::update(state, msg)
         }
         Message::Fx(msg) => fx_ui::update(state, msg),
+        Message::MeshLinkPreviews(on) => {
+            state.mesh.link_previews = on;
+            persist(|c| c.link_previews = on);
+            Task::none()
+        }
+        Message::MeshSendWith(chat, text, reply_to, embed) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.status = None;
+            }
+            if let Some(node) = &state.mesh.node {
+                let json = embed.map(|e| e.json());
+                mesh_spaces::send_with(node, &state.mesh.spaces, &chat.id, &text, reply_to.as_deref(), json.as_deref());
+            }
+            Task::none()
+        }
         Message::MeshHideIp(on) => {
             state.mesh.hide_ip = on;
             mesh_ui::HIDE_IP.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -4672,6 +4693,16 @@ fn send_message(state: &mut App) -> Task<Message> {
             session.message_draft = text_editor::Content::new();
             session.editing = None;
             return Task::none();
+        }
+        // A link in an Aflos chat, with previews on: this device fetches it
+        // first (5 s at most), then sends both (SPEC-link-previews LP2).
+        if let Some(chat) = session.web_chat.clone().filter(|c| c.network == Network::Mesh && state.mesh.link_previews && state.mesh.node.is_some())
+            && let Some(url) = link_preview::first_url(&body)
+        {
+            let reply_to = session.replying.take().map(|(id, _)| id);
+            session.message_draft = text_editor::Content::new();
+            session.status = Some("Getting the link's preview…".to_string());
+            return Task::perform(link_preview::fetch(url), move |embed| Message::MeshSendWith(chat.clone(), body.clone(), reply_to.clone(), embed));
         }
         if let Some(chat) = &session.web_chat {
             let reply_to = session.replying.as_ref().map(|(id, _)| id.as_str());
@@ -8421,6 +8452,20 @@ fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Elemen
                 text(
                     "Everyone reaches you through a relay, friends too. Calls get slower (about a third of a second more delay in South Africa). \
                      Off, only friends get a direct connection; nobody else can learn your IP address."
+                )
+                .size(13)
+                .color(p.text_muted()),
+            ]
+            .spacing(4),
+            column![
+                button(text(format!("{} Link previews", if state.mesh.link_previews { "☑" } else { "☐" })).size(13))
+                    .on_press(Message::MeshLinkPreviews(!state.mesh.link_previews))
+                    .padding([4, 0])
+                    .style(flat_button_style(p)),
+                text(
+                    "When you send a link in an Aflos chat, your device fetches a preview of it and sends it with the message, encrypted. \
+                     The site sees your IP address and that someone opened the link, as when you open it yourself. \
+                     People you send it to never contact the site. Off, nothing is fetched."
                 )
                 .size(13)
                 .color(p.text_muted()),
