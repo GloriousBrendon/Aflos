@@ -14,6 +14,23 @@
   the ones Aflos signs as Official. If one makes Aflos close, the next start
   names it and offers to remove it, also from the sign-in screen.
 - The `discord_native_wrapper` setting is gone with the Discord helper.
+- **Video in Aflos calls.** Share your camera or a screen (with its sound),
+  and choose whose video to watch. A soundboard plays clips into the call;
+  manage them from the call bar.
+- **Motion.** Dialogs pop in, pane borders fade to the accent, spaces
+  slide, side panes grow, and new messages, toasts and images fade in, on
+  every desktop. Under Hyprland it follows your `animations {}` timings.
+  Settings → Rice → Motion turns it off, along with every animation frame.
+- **Feedback you can see.** Successes, warnings and errors show as toasts
+  anywhere in the app, instead of a status line only some screens showed.
+  Buttons have hover, pressed and disabled states, and icons have tooltips.
+- Dialogs no longer let clicks through to the window behind them, and Esc
+  closes every one of them.
+- Clicking a button or field inside a pane now focuses that pane.
+- Messages from one person start a new group after a 5-minute pause, and a
+  failed load shows in the chat with Retry.
+- An integration's state reads the same everywhere: connected,
+  connecting…, offline, sign in needed or turned off.
 
 ## 0.6.7
 
