@@ -691,6 +691,21 @@ const PALETTE_TOP: f32 = 96.0;
 /// The tallest a dialog grows before it scrolls.
 const MODAL_MAX_H: f32 = 720.0;
 
+thread_local! {
+    /// The session dialog's pop-in while `popping` builds it: (progress, start scale).
+    static POP: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((1.0, 1.0)) };
+}
+
+/// Builds `view` with any [`modal`] in it popping in at `t` (0..1) from
+/// `popin` scale. ponytail: a thread-local, as views build on one thread;
+/// pass it to `modal` if that changes.
+pub fn popping<T>(t: f32, popin: f32, view: impl FnOnce() -> T) -> T {
+    POP.set((t, popin));
+    let built = view();
+    POP.set((1.0, 1.0));
+    built
+}
+
 /// Where a [`modal`] sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -716,7 +731,9 @@ pub fn modal<'a>(
     l: &Layout,
 ) -> Element<'a, Message> {
     use iced::widget::{mouse_area, opaque};
-    let scrim = alpha(p.background(), if place == Place::Full { SCRIM_MEDIA } else { SCRIM });
+    let (t, popin) = POP.get();
+    let scale = popin + (1.0 - popin) * t;
+    let scrim = alpha(p.background(), t * if place == Place::Full { SCRIM_MEDIA } else { SCRIM });
     let dismiss = close.clone().filter(|_| scrim_closes);
     let mut backdrop = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
         background: Some(scrim.into()),
@@ -727,7 +744,9 @@ pub fn modal<'a>(
     }
     let backdrop = opaque(backdrop);
     let front = match place {
-        Place::Full => container(opaque(content)).padding(l.pad() * 4.0).center(Length::Fill),
+        Place::Full => container(opaque(crate::motion::shift(content, scale, iced::Vector::ZERO, 1.0, p.background(), 0.0)))
+            .padding(l.pad() * 4.0)
+            .center(Length::Fill),
         Place::Center | Place::Top => {
             let pad = if place == Place::Top { l.pad() } else { l.pad() * 3.0 };
             let mut card = stack![container(content).padding(pad).width(Length::Fill)];
@@ -736,7 +755,8 @@ pub fn modal<'a>(
                 let x = icon_button(Icon::Close, Some(close), false, p, l);
                 card = card.push(container(x).width(Length::Fill).align_x(Alignment::End).padding(l.gap()));
             }
-            let card = opaque(pane(card, true, p, l, false).max_width(width).max_height(MODAL_MAX_H));
+            let card = pane(card, true, p, l, false).max_width(width).max_height(MODAL_MAX_H);
+            let card = opaque(crate::motion::shift(card, scale, iced::Vector::ZERO, t, p.background(), l.rounding));
             let outer = container(card).width(Length::Fill).height(Length::Fill).center_x(Length::Fill);
             if place == Place::Top { outer.padding(iced::Padding { top: PALETTE_TOP, ..iced::Padding::ZERO }) } else { outer.center_y(Length::Fill) }
         }

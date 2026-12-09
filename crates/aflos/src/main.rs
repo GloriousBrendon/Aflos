@@ -15,6 +15,7 @@ mod mesh_dm;
 mod mesh_spaces;
 mod mesh_ui;
 mod migrate;
+mod motion;
 mod people;
 mod profile_ui;
 mod rain;
@@ -108,6 +109,14 @@ struct App {
     layout_from_hyprland: bool,
     density: theme::Density,
     extras: theme::Extras,
+    /// hyprland.conf's `animations {}` (none without the file), and the
+    /// timings it and the Rice page's switches give.
+    motion_conf: Option<motion::Conf>,
+    motion: motion::Motion,
+    /// The animation clock, set by `Frame` while something animates.
+    now: std::time::Instant,
+    /// Frames run until then: the end of the longest animation started.
+    motion_until: Option<std::time::Instant>,
     /// When the theme files were last (re)read, "HH:MM", for the Rice page.
     theme_reloaded: String,
     /// Sound settings (config.toml `[sounds]`).
@@ -417,6 +426,8 @@ struct Session {
     int_history: integrations::chats::History,
     /// The dialog, menu or picker up over the shell: one at a time.
     overlay: Option<Overlay>,
+    /// The open dialog's pop-in, restarted whenever a different one opens.
+    overlay_anim: iced::animation::Animation<bool>,
     /// Our note on the open profile card (P2), being typed.
     card_note: String,
     /// Avatar thumbnails by media key; `None` while loading.
@@ -578,6 +589,12 @@ enum Extra {
     Tags,
     PlainText,
     Bubbles,
+    Motion,
+    MotionFollow,
+    MotionWindows,
+    MotionWorkspaces,
+    MotionBorder,
+    MotionFade,
 }
 
 /// The tiled shell's panes, for focus.
@@ -691,6 +708,7 @@ impl Session {
             typing: HashMap::new(),
             images: HashMap::new(),
             overlay: None,
+            overlay_anim: iced::animation::Animation::new(true),
             int_history: Default::default(),
             card_note: String::new(),
             avatars: HashMap::new(),
@@ -853,6 +871,33 @@ fn now_ms() -> u64 {
 /// not being dragged. It's drawn (still) either way.
 fn rain_running(state: &App) -> bool {
     state.extras.digital_rain && !state.minimized && !state.moving
+}
+
+/// Whether frames should run: an animation is under way and the window is
+/// open and still. Motion off never starts one, so this stays false.
+fn motion_running(state: &App) -> bool {
+    state.motion_until.is_some_and(|until| state.now < until) && !state.minimized && !state.moving
+}
+
+/// Re-reads the motion timings after the config or Rice page changed.
+/// Off: anything mid-way stops at its end state.
+fn refresh_motion(state: &mut App) {
+    state.motion = motion::Motion::resolve(state.motion_conf.as_ref(), state.extras.motion());
+    if !state.extras.motion {
+        state.motion_until = None;
+    }
+}
+
+/// Starts the clock for an animation of `spec` beginning now: frames run
+/// until it ends. Returns the start instant; nothing runs for a group that's off.
+fn animate(state: &mut App, spec: motion::Spec) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    state.now = now;
+    if spec.on {
+        let end = now + std::time::Duration::from_millis(u64::from(spec.ms));
+        state.motion_until = Some(state.motion_until.map_or(end, |until| until.max(end)));
+    }
+    now
 }
 
 /// The clipboard's image (a screenshot, say) as a PNG attachment.
@@ -1451,6 +1496,10 @@ enum Message {
     CallActionFinished(Result<(), String>),
     /// Animation frame for the background.
     Tick,
+    /// A frame while something animates: moves the motion clock.
+    Frame(std::time::Instant),
+    /// The Rice page's motion speed slider, in percent.
+    MotionSpeed(u8),
     /// Poll the theme files for changes.
     ThemeCheck,
     FocusPane(Pane),
@@ -1640,7 +1689,8 @@ enum Message {
     BubbleColorChosen(bool, theme::BubbleColor),
     /// The bubble opacity slider moved (percent); let go: save it.
     BubbleOpacity(u8),
-    BubbleOpacitySaved,
+    /// A slider was let go: save the Rice page.
+    ExtrasSaved,
     PickBackground,
     BackgroundPicked(Option<PathBuf>),
     ClearBackground,
@@ -1698,6 +1748,10 @@ fn boot() -> (App, Task<Message>) {
         iced_theme,
         layout: theme::layout_for_config(&config_path()),
         layout_from_hyprland: config.layout_from_hyprland.unwrap_or(true),
+        motion_conf: theme::hyprland_motion(),
+        motion: motion::Motion::default(),
+        now: std::time::Instant::now(),
+        motion_until: None,
         density: config.density.unwrap_or_default(),
         extras: config.extras,
         theme_reloaded: Local::now().format("%H:%M").to_string(),
@@ -1748,6 +1802,7 @@ fn boot() -> (App, Task<Message>) {
     let check = Task::done(Message::CheckUpdate(false));
     // A crash while handling an integration is named on the next start; two
     // unnamed start-up crashes, or `--safe`, start them paused (spec T8, T9).
+    refresh_motion(&mut app);
     let rescue = data_dir().join("integrations");
     integrations::rescue::install_hook(rescue.clone());
     let safe = std::env::args().any(|a| a == "--safe");
@@ -1925,7 +1980,20 @@ fn front_form(state: &App) -> Option<(&'static str, &'static str)> {
 }
 
 fn step(state: &mut App, message: Message) -> Task<Message> {
+    let shown = |state: &App| match &state.screen {
+        Screen::LoggedIn(session) => session.overlay.as_ref().map(std::mem::discriminant),
+        Screen::Booting => None,
+    };
+    let before = shown(state);
     let task = handle(state, message);
+    // A different dialog opened: pop it in.
+    if shown(state).is_some_and(|now| Some(now) != before) {
+        let spec = state.motion.windows_in;
+        let now = animate(state, spec);
+        if let Screen::LoggedIn(session) = &mut state.screen {
+            session.overlay_anim = spec.anim().go(true, now);
+        }
+    }
     sync_ringer(state);
     // A quiet "Saved." for a settings change; repeats only restart its clock.
     let saved = SAVED.swap(0, std::sync::atomic::Ordering::Relaxed);
@@ -3364,6 +3432,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::Frame(now) => {
+            tracing::trace!("motion frame");
+            state.now = now;
+            if !motion_running(state) {
+                state.motion_until = None;
+            }
+            Task::none()
+        }
         Message::Tick => {
             // Advance the background animation (ticks ~15 fps, however late they come).
             state.rain_time = state.rain_start.elapsed().as_secs_f32();
@@ -3867,10 +3943,17 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 Extra::Tags => &mut x.show_network_tags,
                 Extra::PlainText => &mut x.plain_text_mode,
                 Extra::Bubbles => &mut x.bubbles,
+                Extra::Motion => &mut x.motion,
+                Extra::MotionFollow => &mut x.motion_from_hyprland,
+                Extra::MotionWindows => &mut x.motion_windows,
+                Extra::MotionWorkspaces => &mut x.motion_workspaces,
+                Extra::MotionBorder => &mut x.motion_border,
+                Extra::MotionFade => &mut x.motion_fade,
             };
             *flag = !*flag;
             let extras = *x;
             persist(|c| c.extras = extras);
+            refresh_motion(state);
             // Turning plain-text off: fetch the images it skipped.
             match &mut state.screen {
                 Screen::LoggedIn(session) if !extras.plain_text_mode => load_images(session),
@@ -3892,7 +3975,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             state.extras.bubble_opacity = percent;
             Task::none()
         }
-        Message::BubbleOpacitySaved => {
+        Message::MotionSpeed(percent) => {
+            state.extras.motion_speed = percent;
+            refresh_motion(state);
+            Task::none()
+        }
+        Message::ExtrasSaved => {
             let extras = state.extras;
             persist(|c| c.extras = extras);
             Task::none()
@@ -4597,6 +4685,8 @@ fn reload_theme(state: &mut App) {
     state.iced_theme = state.palette.to_iced_theme();
     titlebar::paint(&state.palette);
     state.layout = theme::layout_for_config(&config_path());
+    state.motion_conf = theme::hyprland_motion();
+    refresh_motion(state);
     state.layout_from_hyprland = theme::load_config(&config_path())
         .layout_from_hyprland
         .unwrap_or(true);
@@ -4627,6 +4717,12 @@ fn subscription(state: &App) -> Subscription<Message> {
         // being dragged (`rain_running`). Well under any display's rate.
         if rain_running(state) {
             iced::time::every(std::time::Duration::from_millis(66)).map(|_| Message::Tick)
+        } else {
+            Subscription::none()
+        },
+        // Frames only while something animates (never with motion off).
+        if motion_running(state) {
+            iced::window::frames().map(Message::Frame)
         } else {
             Subscription::none()
         },
@@ -5160,7 +5256,9 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
-        let overlay: Option<Element<'a, Message>> = session.overlay.as_ref().filter(|_| !root_dialog(state)).map(|overlay| match overlay {
+        let pop = &state.motion.windows_in;
+        let t = motion::progress(&session.overlay_anim, pop, state.now);
+        let overlay: Option<Element<'a, Message>> = ui::popping(t, pop.popin, || session.overlay.as_ref().filter(|_| !root_dialog(state)).map(|overlay| match overlay {
             Overlay::Card(network, who) => people::card(state, session, *network, who, p, l),
             Overlay::PersonMenu(who) => people::view(state, who, p, l),
             Overlay::Lightbox(shown, full) => lightbox_view(session, shown, full.as_deref(), p, l),
@@ -5171,7 +5269,7 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
             Overlay::Jump(_) => jump_palette(session, state, p, l),
             Overlay::NewChat(picker) => new_chat_picker(picker, p, l),
             Overlay::Forward(_, query) => forward_picker(query, forward_targets(session, state), p, l),
-        });
+        }));
         let mut layers = stack![shell];
         if let Some(o) = overlay {
             layers = layers.push(o);
@@ -8867,6 +8965,7 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
         source_section,
         tokens,
         layout,
+        motion_rows(state, p, l),
         extras,
     ]
     .spacing(20)
@@ -8889,7 +8988,7 @@ fn bubble_rows<'a>(
         Message::BubbleOpacity(v.round() as u8)
     })
     .step(5.0_f32)
-    .on_release(Message::BubbleOpacitySaved)
+    .on_release(Message::ExtrasSaved)
     .width(200);
     column![
         line(
@@ -8911,6 +9010,37 @@ fn bubble_rows<'a>(
     .into()
 }
 
+/// The Rice page's motion: the master switch, hyprland.conf, speed, groups.
+fn motion_rows<'a>(state: &'a App, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let x = &state.extras;
+    let on = x.motion;
+    let when_on = |extra: Extra| on.then_some(Message::ToggleExtra(extra));
+    let follow_sub = if state.motion_conf.is_some() {
+        "Use your animations {} curves and speeds"
+    } else {
+        "Not running Hyprland: the Aflos timings are used"
+    };
+    let follow = (on && state.motion_conf.is_some()).then_some(Message::ToggleExtra(Extra::MotionFollow));
+    let speed = slider(25.0..=200.0, f32::from(x.motion_speed), |v| Message::MotionSpeed(v.round() as u8))
+        .step(5.0_f32)
+        .on_release(Message::ExtrasSaved)
+        .width(200);
+    let replay = button(ui::mono("replay", 12.0, p.text())).on_press_maybe(on.then_some(Message::OpenCreate)).padding([6, 10]).style(flat_button_style(p, l));
+    column![
+        heading("motion", p),
+        ui::switch_row("Motion", "Panes pop in, spaces slide, borders fade, like Hyprland", on, Some(Message::ToggleExtra(Extra::Motion)), p),
+        ui::switch_row("Follow hyprland.conf", follow_sub, x.motion_from_hyprland, follow, p),
+        ui::setting_line("Speed", format!("{}% of each animation's length", x.motion_speed), speed, p),
+        ui::switch_row("Windows", "Dialogs, menus and side panes", x.motion_windows, when_on(Extra::MotionWindows), p),
+        ui::switch_row("Workspaces", "Switching space or server slides", x.motion_workspaces, when_on(Extra::MotionWorkspaces), p),
+        ui::switch_row("Borders", "The focused pane's border fades in", x.motion_border, when_on(Extra::MotionBorder), p),
+        ui::switch_row("Fades", "Scrims, hover bars and toasts", x.motion_fade, when_on(Extra::MotionFade), p),
+        ui::setting_line("Preview", "Pops a dialog with these settings", replay, p),
+    ]
+    .spacing(2)
+    .into()
+}
+
 /// The Rice page's background: which animation, and a picture behind it all.
 fn background_rows<'a>(state: &'a App, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let x = &state.extras;
@@ -8924,7 +9054,7 @@ fn background_rows<'a>(state: &'a App, p: &'a theme::Palette, l: &theme::Layout)
     }
     let line = |title: &'a str, sub: String, control: Element<'a, Message>| ui::setting_line(title, sub, control, p);
     column![
-        line("Background animation", "Behind the panes, drawn in your accent and muted text".into(), picker),
+        line("Background", "Behind the panes, drawn in your accent and muted text".into(), picker),
         line(
             "Background image",
             image_name.map_or("None · shows in the gaps, and faintly through translucent panes".into(), |n| format!("{n} · shows in the gaps, and faintly through translucent panes")),
@@ -10313,6 +10443,26 @@ mod tests {
         assert!(s.threads.is_some(), "a listed thread keeps its list open");
         let _ = update(&mut app, pick("b"));
         assert!(signed_in(&mut app).threads.is_none());
+    }
+
+    #[test]
+    fn motion_off_runs_no_frames() {
+        let mut app = app();
+        app.extras.motion = true;
+        refresh_motion(&mut app);
+        let _ = update(&mut app, Message::OpenCreate);
+        assert!(motion_running(&app), "a dialog popping in runs frames");
+        let end = app.motion_until.unwrap();
+        let _ = update(&mut app, Message::Frame(end));
+        assert!(!motion_running(&app) && app.motion_until.is_none(), "frames stop when it ends");
+        let _ = update(&mut app, Message::Escape);
+        app.extras.motion = false;
+        refresh_motion(&mut app);
+        let _ = update(&mut app, Message::OpenCreate);
+        assert!(!motion_running(&app), "motion off: no frames");
+        let (spec, now) = (app.motion.windows_in, app.now);
+        let open = motion::progress(&signed_in(&mut app).overlay_anim, &spec, now);
+        assert_eq!(open, 1.0, "and the dialog draws at its end state");
     }
 
     #[test]
