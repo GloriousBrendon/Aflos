@@ -1,7 +1,8 @@
 # Implementation Plan: Aflos 0.7.0 → 1.0
 
-Written 2026-12-09, revised the same day (R6 decided, pilots first, a
-minimum sellable version). The order comes from
+Written 2026-12-09, revised twice the same day (R6 decided, pilots
+first, a minimum sellable version; then LAN mode commercial, reconnects
+and a pre-pilot gate in the minimum sellable version). The order comes from
 [ROADMAP.md](../ROADMAP.md); the why comes from
 [docs/ideas/aflos-1.0.md](../docs/ideas/aflos-1.0.md). The tasks, with
 acceptance criteria, are in [TODO-1.0.md](TODO-1.0.md). As with every
@@ -23,38 +24,44 @@ minimum sellable version is built until a paying pilot asks for it.
 
 What the first paying pilot gets, and nothing more:
 
+- **A Business build** (T2): LAN mode is commercial (R6), so the pilot
+  runs Aflos Business, never Personal with a setting turned on.
 - **Code signing** (T5), so installs and updates don't warn.
 - **LAN mode and the Aflos Box** (T9 to T13): chat, calls, files and
   Spaces over the office network with the internet down, the box as seed
-  and relay on the LAN.
+  and relay on the LAN. LAN mode lives in a Business crate.
+- **Reconnects after sleep and network changes** (T7): office PCs sleep
+  every night.
+- **A pre-pilot gate** (T8a): the two-machine checks and the call checks
+  from "Before beta" pass.
 - **Copy diagnostics** (T3), for support without telemetry.
 - **Setup as a service** (T41): the box installed, the organisation's
   people and Spaces set up by hand, LAN mode turned on, as paid setup.
 - **The CLA** (T6), in place before anyone else contributes.
 
-Everything else waits for paying demand. That includes the Business
-edition switch (T2): for the pilot, setup turns LAN mode on in
-`config.toml`, and the Business build comes with the first commercial
-crate.
+Everything else waits for paying demand.
 
 ## Architecture decisions
 
 - **Open core (R6).** Personal and Mesh-Node stay AGPL. Business-only
   features (organisations, LAN admin, the archive, R5's accounts and key
-  escrow) live in **separate crates under a commercial licence**, for
-  example `mesh-org` in Mesh-Node and `aflos-business` here. The Business
+  escrow) and **LAN mode** live in **separate crates under a commercial
+  licence**, for example `mesh-business` in Mesh-Node and
+  `aflos-business` here. LAN mode is commercial from day one: an AGPL
+  release can't be taken back, so it never ships in the Personal build. The Business
   build links them in. AGPL crates never depend on them. *Note:* the
   Business binary also links the AGPL crates, and only a copyright holder
   can license those under other terms. So the CLA (T6) has to cover
   contributions to **every** crate the Business build links, not only the
   commercial ones. Until then, accept no outside contributions.
-- **LAN mode uses iroh's own local discovery.** Mesh-Node is on iroh
-  1.4.1 with `presets::Minimal` and no local discovery
-  (`crates/mesh-transport/src/endpoint.rs`). Turning on iroh's mDNS address
-  lookup is the smallest change. A protocol of our own is the fallback
-  only if the spike (T9) fails. **mDNS is off in Personal and on by
-  default in Business only** (decided 2026-12-09). The discovery itself
-  sits in the AGPL transport. Admin settings for it are Business-only.
+- **LAN mode uses iroh's own local discovery, from a Business crate.**
+  Mesh-Node is on iroh 1.4.1 with `presets::Minimal` and no local
+  discovery (`crates/mesh-transport/src/endpoint.rs`). The AGPL transport
+  gets only a generic hook to add address lookups and relays when the
+  endpoint is built. The Business crate supplies iroh's mDNS address
+  lookup and the box's relay through it. A protocol of our own is the
+  fallback only if the spike (T9) fails. **mDNS is Business only**, on by
+  default there; Personal has no mDNS code at all (decided 2026-12-09).
 - **The Aflos Box is the existing seed image plus a relay.** The image is
   `deploy/Dockerfile` and `compose.yaml` in Mesh-Node, with
   `iroh-relay` added and its address set in each member's config
@@ -80,15 +87,17 @@ crate.
 ```
 T0 pilot conversations (you, now) ── decide what's sold and to whom
                                           │
-T9 LAN spike → T10 SPEC-lan → T11 LAN discovery → T12 Box relay+seed → T13 "office network only"
+T9 LAN spike → T10 SPEC-lan → T2 edition switch → T11 LAN discovery (Business crate) → T12 Box relay+seed → T13 "office network only"
                                           │
-T3 diagnostics, T5 signing, T6 CLA, T41 setup runbook ─┤
+T3 diagnostics, T5 signing, T6 CLA, T7 reconnects, T41 setup runbook ─┤
+                                          ▼
+                              T8a pre-pilot gate (two machines, calls)
                                           ▼
                               ═► FIRST PILOT (after Checkpoint 2a)
                                           │
                  built only when a pilot asks for it:
                  ├→ T14 SPEC-mailbox rev → T15 box holds mail → T16 member holds mail ──► T30 friend-held mail
-                 ├→ T2 edition switch → T17 SPEC-org → T18 organisations → T19 offboarding
+                 ├→ T17 SPEC-org → T18 organisations → T19 offboarding
                  │                                        └→ T20 org-set-up accounts → T21 key escrow
                  ├→ T23 retention, T24 export, T25 archive (needs T21)
                  └→ T26 events, T27 permissions, T28 directory
@@ -116,18 +125,20 @@ paying pilot asks.
 ### Minimum sellable version
 - [ ] T9: Spike: two nodes and a relay, WAN unplugged (first)
 - [ ] T10: SPEC-lan and PLAN-lan
-- [ ] T11: Local discovery in transport (on in Business only)
+- [ ] T2: Personal / Business edition switch (LAN mode needs it)
+- [ ] T11: Local discovery, in a Business crate
 - [ ] T12: The Aflos Box: seed and relay on the LAN
 - [ ] T13: "Office network only" in the app
 - [ ] T3: Copy diagnostics
 - [ ] T5: Windows code signing
 - [ ] T6: Contributor licence agreement (every crate the Business build links)
+- [ ] T7: Reconnect after sleep and network changes
 - [ ] T41: Setup as a service: the runbook
+- [ ] T8a: Pre-pilot gate: the two-machine and call checks from "Before beta"
 
-### Checkpoint 2a: an office with the internet unplugged → FIRST PILOT
+### Checkpoint 2a: an office with the internet unplugged, T8a passed → FIRST PILOT
 
 ### Demand: Business features (0.8.0)
-- [ ] T2: Personal / Business edition switch (with the first commercial crate)
 - [ ] T14: SPEC-mailbox revision: holders beyond seeds
 - [ ] T15: The box holds mail on the LAN
 - [ ] T16: A member's device holds mail, opt-in
@@ -146,8 +157,7 @@ paying pilot asks.
 ### Demand: Personal (no extra Personal work until a pilot pays)
 - [ ] T1: Release the 2026-12-08 engine work with its app side
 - [ ] T4: Seed monitoring with an alert
-- [ ] T7: Reconnect after sleep and network changes (sooner if the pilot hits it)
-- [ ] T8: The "Before beta" checks, by hand
+- [ ] T8b: The rest of the "Before beta" checks, by hand
 - [ ] T29: Address records in the DHT (pkarr)
 - [ ] T30: Friend-held mail
 - [ ] T31: Space relays from members
@@ -175,7 +185,8 @@ paying pilot asks.
 | When the internet is down, many firms can't work anyway (SARS eFiling, cloud accounting, email) or switch to WhatsApp on mobile data | High: LAN mode may not sell on its own | T0's key question. POPIA and control may be the lead, with LAN mode as the extra. Let the pilots' answers set the pitch. |
 | Pilots need a phone app | High | Ask in T0. Accountants and attorneys first (office-bound). Android light client is first in "Later" and the protocol already allows it. |
 | Businesses don't pay | High | Open core (R6): Business features are licensed, not free. Price setup, support and the box in T0. |
-| One developer | High | Build only the minimum sellable version before the first pilot (Checkpoint 2a). Organisation setup is done by hand as paid setup (T41). Organisations, offboarding, R5 accounts and key escrow (T17 to T21) are built once a pilot asks for them. No Personal work until a pilot pays. |
+| LAN mode leaks into an AGPL release and can't be taken back | High | LAN mode is in a Business crate from day one; the AGPL transport has only a generic hook; Personal builds are checked to contain no mDNS code (T11). |
+| One developer | High | Build only the minimum sellable version before the first pilot (Checkpoint 2a and T8a). Organisation setup is done by hand as paid setup (T41). Organisations, offboarding, R5 accounts and key escrow (T17 to T21) are built once a pilot asks for them. No Personal work until a pilot pays. |
 | Outside contributions to AGPL crates block the commercial Business build | Med | CLA (T6) covers every crate the Business build links. No outside PRs before it's in place. |
 | Member devices holding mail get abused (storage, spam) | Med | Only members of the organisation or Space; the seed's quotas and expiry (T14). |
 | Key escrow and the archive weaken the privacy story | Med | Business only (R5), stated plainly in terms (T37), 2-person open for the archive, audited (T33). |
@@ -189,5 +200,5 @@ paying pilot asks.
   resellers (from T0).
 - Does Business keep the integrations system, or only Aflos-signed ones?
 
-Closed 2026-12-09: R6 is open core. mDNS is off in Personal and on by
-default in Business only.
+Closed 2026-12-09: R6 is open core, LAN mode included. mDNS is Business
+only, on by default there.

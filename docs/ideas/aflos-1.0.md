@@ -79,7 +79,7 @@ selling setup and support time alone doesn't scale for one developer.
 
 | Idea | Why it's different | Fits the values? | Where |
 |---|---|---|---|
-| **LAN mode + Aflos Box** | Chat, calls and files over the office network with the internet down; the box is seed, relay and archive. No cloud product can do it. | Yes: their hardware, nothing hosted | 1.0, first |
+| **LAN mode + Aflos Box** | Chat, calls and files over the office network with the internet down; the box is seed, relay and archive. No cloud product can do it. | Yes: their hardware, nothing hosted | 1.0, first, Business only |
 | **Members' devices as mailboxes** | Mail for an offline colleague waits on the box or another member's device: the store-and-forward that P2P apps (Keet, Briar) lack, without a server. | Yes | 1.0 (LAN), Personal in Phase 3 |
 | **Guests, free on both sides** *(proposed)* | Teams makes guests switch tenants; Slack Connect gives a free partner one 90-day trial. With no tenants, a client or supplier joins one Space and neither side pays. | Yes | 1.0 candidate |
 | **The archive serves history** *(proposed)* | Fixes the main P2P weakness ("history comes from whoever is online") for new members and new devices, on the organisation's own box. | Yes | 1.0 candidate |
@@ -113,12 +113,14 @@ selling setup and support time alone doesn't scale for one developer.
 
 ## MVP scope: the minimum sellable version
 
-In: code signing, LAN mode and the Aflos Box, Copy diagnostics, the CLA,
-and setup as a service: the box installed, the firm's people and Spaces
-set up by hand, LAN mode turned on. The first pilot starts as soon as
-LAN mode and the box work.
+In: a Business build with LAN mode (commercial, R6, never in the AGPL
+Personal build) and the Aflos Box, code signing, reconnects after sleep
+and network changes, Copy diagnostics, the CLA, and setup as a service:
+the box installed, the firm's people and Spaces set up by hand. The
+first pilot starts as soon as LAN mode and the box work and the
+two-machine and call checks from "Before beta" pass.
 
-Out until a paying pilot asks: the Business edition build, organisations,
+Out until a paying pilot asks: organisations,
 offboarding, R5 accounts and key escrow, store-and-forward between
 members, the archive, retention and export, events, permissions,
 directory, guests, and all Personal work.

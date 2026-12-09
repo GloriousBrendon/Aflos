@@ -71,17 +71,21 @@ friend-held mail.
   Dropped: (a) hosted seeds and (d) per-seat pricing. Personal stays as it
   is (the homelab seed plus n0's relays). It isn't the sales funnel
   for businesses either: sales come from direct outreach, so there's no
-  extra Personal work until a pilot pays. The risk that a power cut takes the home seed down is
-  accepted, and address records in the DHT and friend-held mail reduce
+  extra Personal work until a pilot pays. The risk that a power cut
+  takes the home seed down is accepted, and address records in the DHT and friend-held mail reduce
   what depends on it.
 - **R6: open core.** Personal and Mesh-Node stay AGPL. The Business-only
-  features (organisations, LAN admin, the archive, R5's accounts and key
-  escrow) live in separate crates under a commercial licence, which the
+  features (**LAN mode**, organisations, the archive, R5's accounts and
+  key escrow) live in separate crates under a commercial licence, which the
   sole copyright holder can grant. Why not everything AGPL with revenue
   from setup, support and the box only: that sells one developer's time,
   which doesn't scale. The CLA must be in place before anyone else
   contributes. Because the Business build also links the AGPL crates, it
   must cover every crate that build links, not only the commercial ones.
+  LAN mode is commercial from day one and never ships in the AGPL
+  Personal build, because an AGPL release can't be taken back. The AGPL
+  transport keeps only a generic hook for extra address lookups; the
+  Business crate plugs mDNS and the LAN relay into it.
 - **R7: chat and voice, not Outlook.** Aflos replaces Teams and Slack and
   sits next to whatever email and calendar the business already has.
   External email keeps them on Outlook regardless; an IMAP bridge would
@@ -92,18 +96,20 @@ friend-held mail.
 - **R8: internet optional on the office LAN; radio after 1.0, not
   promised.** LAN mode (chat, calls, files and Spaces over the office
   network with no internet, the organisation's box as seed and relay on
-  the LAN) and store-and-forward between members' devices are in 1.0.
+  the LAN) is Business only (R6), and it and store-and-forward between members' devices are in 1.0.
   Bluetooth and Wi-Fi Direct are dropped (desktop only, patchy on Windows
   and Linux). LoRa is a possible text-only integration after 1.0, ideally
   community-built, never marketed. Amateur radio is out for good: those
-  bands forbid encryption. **mDNS discovery is off in Personal and on by
-  default in Business only.**
+  bands forbid encryption. **mDNS discovery is Business only**, on by
+  default there. Personal has no mDNS code at all.
 
 ## Phase 1: stable for the public (0.7.x)
 
 What a stranger needs to install it, use it daily and not hit a wall.
-Only code signing, Copy diagnostics and the CLA are in the minimum
-sellable version (below); the rest waits until a pilot pays.
+In the minimum sellable version (below): code signing, Copy
+diagnostics, the CLA, the edition switch, reconnects after sleep and
+network changes, and the two-machine and call checks from "Before beta".
+The rest waits until a pilot pays.
 
 - [x] **Audio** (SPEC-audio). Left: PLAN-audio Checkpoint B by hand.
 - [x] **Integrations** in place of built-in clients (0.7.0,
@@ -128,10 +134,12 @@ sellable version (below); the rest waits until a pilot pays.
 
 ## Minimum sellable version
 
-What the first paying pilot gets, and nothing more: code signing, LAN
-mode and the Aflos Box, Copy diagnostics, the CLA, and setup as a
-service (the box installed, people and Spaces set up by hand, LAN mode
-turned on). **The first pilot comes right after LAN mode and the box.**
+What the first paying pilot gets, and nothing more: a **Business build**
+(the edition switch) with LAN mode and the Aflos Box, code signing,
+reconnects after sleep and network changes (office PCs sleep every
+night), Copy diagnostics, the CLA, and setup as a service (the box
+installed, people and Spaces set up by hand). Before the pilot, a gate:
+the two-machine and call checks from "Before beta" pass. **The first pilot comes right after LAN mode and the box.**
 Everything else waits for paying demand. Targets: accountants and
 attorneys first, through direct outreach. Medical practices are not
 first targets: their retention and consent rules clash with the design.
@@ -147,8 +155,8 @@ For teams of 5 to 50 (R1); Business only (R3, R5). LAN mode and the box
 first; they have no code yet. The rest of this phase is built once a
 pilot asks for it. Until then, setup does the organisation by hand.
 
-- **LAN mode** (R8): mDNS discovery (on by default in Business only), chat, calls, files and Spaces over
-  the office network with no internet. Where it sells in South Africa,
+- **LAN mode** (R6, R8), in a Business crate: mDNS discovery, chat,
+  calls, files and Spaces over the office network with no internet. Where it sells in South Africa,
   it's on connectivity outages (cable theft, fibre vandalism, an ISP
   down), more than load shedding, which has largely stopped. Document
   that switches and access points need a UPS.

@@ -37,9 +37,8 @@ extra.
 
 ## Phase 1: stable for the public (0.7.x)
 
-Only T3, T5 and T6 are in the minimum sellable version. The rest is
-Personal work and waits until a pilot pays (T7 sooner if the pilot hits
-it).
+In the minimum sellable version: T2, T3, T5, T6, T7 and T8a (the
+pre-pilot gate). The rest is Personal work and waits until a pilot pays.
 
 ### T1: Release the 2026-12-08 engine work with its app side  [Demand]
 **Description:** Pins, polls, search, link previews and threads were
@@ -51,18 +50,19 @@ finish what's missing and release as 0.7.x.
 **Verification:** tests pass; a by-hand look at each feature on Linux and Windows.
 **Dependencies:** None. **Files:** `crates/aflos/src/mesh_dm.rs`, `mesh_spaces.rs`, `CHANGELOG.md`. **Scope:** M
 
-### T2: Personal / Business edition switch  [Demand]
-**Description:** Comes with the first commercial crate (R6), not before the first pilot:
-for the pilot, setup turns LAN mode on in `config.toml`. A `business`
-Cargo feature in `crates/aflos` links the commercial crates and sets the
+### T2: Personal / Business edition switch  [MSV]
+**Description:** LAN mode is commercial (R6) and lives in a Business
+crate from day one, so the pilot runs a Business build, never Personal
+with a setting turned on. A `business` Cargo feature in `crates/aflos` links the commercial crates and sets the
 name, icon, data folder, update channel and installer, and leaves out
 Matrix and third-party integrations (R3).
 **Acceptance criteria:**
 - [ ] `cargo build -p aflos --features business` builds "Aflos Business" with its own data folder.
 - [ ] The Business build has no Matrix screen and no unsigned integrations.
+- [ ] The Personal build links no commercial crate (a test or `cargo tree` check in CI).
 - [ ] `installer\build.ps1 -Edition Business` makes its own setup exe, updating from its own channel.
 **Verification:** both builds install side by side on Windows without touching each other's data.
-**Dependencies:** None. **Files:** `crates/aflos/Cargo.toml`, `main.rs`, `update.rs`, `installer/build.ps1`, `installer/*.iss`. **Scope:** M
+**Dependencies:** T10 (what LAN mode needs from it). **Files:** `crates/aflos/Cargo.toml`, `main.rs`, `update.rs`, `installer/build.ps1`, `installer/*.iss`. **Scope:** M
 
 ### T3: Copy diagnostics  [MSV]
 **Description:** A button in Settings copies version, OS, edition and the
@@ -98,23 +98,38 @@ terms. No outside contributions are accepted before it's in place.
 **Verification:** a test PR from another account is asked to sign.
 **Dependencies:** wording checked by a lawyer. **Files:** `CONTRIBUTING.md`, `.github/`. **Scope:** XS
 
-### T7: Reconnect after sleep and network changes  [Demand]
-**Description:** After sleep, a Wi-Fi change or a cable pulled and back,
+### T7: Reconnect after sleep and network changes  [MSV]
+**Description:** Office PCs sleep every night. After sleep, a Wi-Fi change or a cable pulled and back,
 friends, Spaces and mail come back without restarting.
 **Acceptance criteria:**
 - [ ] Messages flow again within 30 s of the network returning, both directions.
 - [ ] A call survives a network switch or ends with a clear message.
+- [ ] On the office LAN with the internet down, a PC woken from sleep finds the others and the box again (with T11 and T12).
 **Verification:** a test in Node that drops and restores the endpoint's network; by hand with a laptop sleeping.
 **Dependencies:** None. **Files:** Node `crates/mesh-transport/src/endpoint.rs`, `crates/mesh-node/src/routing.rs`. **Scope:** M
 
-### T8: The "Before beta" checks, by hand  [Demand]
-**Description:** CAPABILITY-MAP's list, in one or two sittings.
+### T8a: Pre-pilot gate: two-machine and call checks  [MSV]
+**Description:** From CAPABILITY-MAP's "Before beta" list, the checks
+that need two machines and the call checks, on the build the pilot gets:
+item 2 (linking the Windows PC from the Linux box), item 3 (identity
+across the machines), item 4 (transport between two networks), item 6
+(the module gates on two machines, different networks), item 9 (calls at home,
+across two networks, and a group voice channel) and PLAN-audio
+Checkpoint B (echo, quiet mics, per-person volume).
+**Acceptance criteria:**
+- [ ] Each of those items ticked in its plan, or a bug filed and fixed before the pilot.
+**Dependencies:** T2, T7. **Scope:** human
+
+### T8b: The rest of the "Before beta" checks  [Demand]
+**Description:** CAPABILITY-MAP items 1, 5, 7 and 8 (the solo looks at the chat
+and Spaces screens, routing in two windows, mail through the home seed
+from two copies on one PC).
 **Acceptance criteria:**
 - [ ] Every item ticked in its plan, or a bug filed for it.
 **Dependencies:** T1. **Scope:** human
 
 ## Checkpoint 1: public beta [Demand]
-- [ ] T1 to T8 done; tests pass; builds clean.
+- [ ] T1 to T8b done; tests pass; builds clean.
 - [ ] A stranger installs Personal on a clean Windows PC and chats with you.
 
 ---
@@ -122,7 +137,8 @@ friends, Spaces and mail come back without restarting.
 ## Phase 2a: LAN mode (0.8.0)
 
 ### T9: Spike: two nodes and a relay, WAN unplugged  ⚠ FIRST CODE TASK when work starts  [MSV]
-**Description:** Throwaway branch in Node. Turn on iroh's local-network
+**Description:** Throwaway branch in Node, never merged or released (LAN mode is
+commercial, and an AGPL release can't be taken back). Turn on iroh's local-network
 address lookup, point relays at a relay on the LAN, unplug the WAN. Find
 out what breaks: discovery, Olm pre-keys at seeds, addresses, calls.
 Not started (2026-12-09: planning only). Questions to answer first, by
@@ -149,25 +165,30 @@ reading before building:
 
 ### T10: SPEC-lan and PLAN-lan  [MSV]
 **Description:** From the spike's findings: what LAN mode does, how the
-box is found, what the user sees. mDNS is decided: off in Personal, on
-by default in Business only.
+box is found, what the user sees, and the generic hook the AGPL transport gets.
+Decided: LAN mode and mDNS are Business only (R6), on by default there.
 **Acceptance criteria:**
 - [ ] Spec approved by you; plan tasks no larger than M.
 **Dependencies:** T9. **Files:** `design/mesh/SPEC-lan.md`, `PLAN-lan.md`. **Scope:** S
 
-### T11: Local discovery in transport  [MSV]
-**Description:** The spike's change done properly: local discovery on by
-default in Business only, off in Personal, a setting to change it.
+### T11: Local discovery, in a Business crate  [MSV]
+**Description:** The spike's change done properly. The AGPL transport
+gets a generic hook to add address lookups and relays; the commercial
+crate (`mesh-business`) plugs iroh's mDNS lookup into it. On by default
+in Business, with a setting to turn it off. Personal has no mDNS code.
 **Acceptance criteria:**
-- [ ] Two nodes in one test, with relays disabled, connect through local discovery.
-- [ ] Personal sends no mDNS packets unless turned on; the setting turns it off in Business.
+- [ ] Two Business nodes in one test, with relays disabled, connect through local discovery.
+- [ ] The Personal build contains no mDNS code and sends no mDNS packets (`cargo tree` and Wireshark).
+- [ ] The setting turns it off in Business.
 **Verification:** Node tests pass; check with Wireshark.
-**Dependencies:** T10. **Files:** Node `crates/mesh-transport/src/endpoint.rs`, `lib.rs`, `crates/mesh-node/src/helper.rs`; Voice settings. **Scope:** M
+**Dependencies:** T2, T10. **Files:** Node `crates/mesh-transport/src/endpoint.rs` (the hook), a new `crates/mesh-business/`, `crates/mesh-node/src/helper.rs`; Voice settings (Business only). **Scope:** M
 
 ### T12: The Aflos Box: seed and relay on the LAN  [MSV]
 **Description:** `docker compose up` on a box, spare PC or NAS starts
-the seed and an iroh relay. Organisation members' Aflos uses that relay
-and seed first. It works with no internet.
+the seed and an iroh relay. Organisation members' Aflos Business uses that relay
+and seed first. It works with no internet. The image is the existing
+seed plus iroh-relay; the LAN settings that point clients at it are in
+the Business crate.
 **Acceptance criteria:**
 - [ ] One command on a clean Linux machine brings both up; `SERVER.md` says how.
 - [ ] A device given the box's address resolves records and holds a relayed connection through it with the WAN unplugged.
@@ -176,17 +197,17 @@ and seed first. It works with no internet.
 
 ### T13: "Office network only" in the app  [MSV]
 **Description:** When the internet is gone but the LAN works, the app says
-so plainly, and shows what still works.
+so plainly, and shows what still works. Business build only.
 **Acceptance criteria:**
 - [ ] The status shows "Office network only" within 10 s of losing the internet, and clears when it returns.
 - [ ] Sending to someone not on the LAN shows "waiting", not an error.
 **Verification:** tests on the state change; by hand with the WAN unplugged.
-**Dependencies:** T11. **Files:** `crates/aflos/src/mesh_ui.rs`, `crates/aflos-discord` helper protocol. **Scope:** S
+**Dependencies:** T11. **Files:** `crates/aflos/src/mesh_ui.rs` behind the `business` feature, a new `crates/aflos-business/`, the helper protocol. **Scope:** S
 
 ### T41: Setup as a service: the runbook  [MSV]
 **Description:** What paid setup does at a firm, written down so it's
-repeatable: install the box image, set each PC's config (LAN mode on,
-the box as relay and seed), create the people and Spaces by hand, check
+repeatable: install the box image, install Aflos Business on each PC (the box
+as relay and seed), create the people and Spaces by hand, check
 with the WAN unplugged, hand over.
 **Acceptance criteria:**
 - [ ] `design/SETUP-runbook.md` takes a fresh office from nothing to Checkpoint 2a's test in one visit.
@@ -198,7 +219,7 @@ with the WAN unplugged, hand over.
 - [ ] Three PCs and the box on a switch, WAN unplugged: DMs, a Space, a file and a voice channel call all work.
 - [ ] Plug the WAN back in: everything carries on with no restart.
 - [ ] Review with you.
-- [ ] **FIRST PILOT** once T3, T5, T6 and T41 are done too: one accounting or law firm on LAN mode and a box, set up by hand (T41), for two weeks with one outage included (real or the WAN pulled).
+- [ ] **FIRST PILOT** once T3, T5, T6, T7, T41 and the T8a gate are done too: one accounting or law firm on Aflos Business with LAN mode and a box, set up by hand (T41), for two weeks with one outage included (real or the WAN pulled).
 
 ---
 
