@@ -1357,6 +1357,9 @@ enum Message {
     Vote(String, Vec<String>),
     /// The new-poll form, in an Aflos chat (SPEC-polls).
     MeshPollNew,
+    /// Opens the thread on a Space channel's line (its ID, and words for
+    /// its name) (SPEC-threads).
+    MeshThread(String, String),
     /// The pins pane: open, close; pin or unpin a message (its id).
     PinsOpen,
     PinsClose,
@@ -2415,7 +2418,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Some(chat) = session.web_chat.clone()
             {
-                state.integrations.send(chat.network, aflos_integration::Cmd::Threads { chat: chat.id.clone() });
+                if chat.network == Network::Mesh {
+                    if let (Some(node), Some((s, c))) = (&state.mesh.node, mesh_spaces::split(&chat.id)) {
+                        node.space_threads(s, c);
+                    }
+                } else {
+                    state.integrations.send(chat.network, aflos_integration::Cmd::Threads { chat: chat.id.clone() });
+                }
                 (session.search, session.pins) = (None, None);
                 session.threads = Some(integrations::panes::Threads { network: chat.network, chat: chat.id, parent: chat.name, ..Default::default() });
             }
@@ -2603,6 +2612,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 }
             }
             Task::none()
+        }
+        Message::MeshThread(message, words) => {
+            let Screen::LoggedIn(session) = &state.screen else { return Task::none() };
+            let Some(id) = session.web_chat.as_ref().and_then(|c| mesh_spaces::thread_chat(&c.id, &message)) else { return Task::none() };
+            let name: String = words.chars().take(60).collect();
+            let chat = WebChat { network: Network::Mesh, id, name: if name.trim().is_empty() { "Thread".into() } else { format!("Thread: {name}") }, dm: false };
+            update(state, Message::WebChatSelected(chat))
         }
         Message::MeshPollNew => {
             if let Screen::LoggedIn(session) = &mut state.screen
@@ -7585,11 +7601,13 @@ fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a 
     let pin = (session.web_chat.as_ref())
         .filter(|c| c.network == Network::Mesh && session.mesh_may_pin)
         .map(|_| session.mesh_pinned.contains(id));
+    // A Space channel's line (not a thread's) can start a thread.
+    let thread = session.web_chat.as_ref().is_some_and(|c| c.network == Network::Mesh && mesh_spaces::thread_chat(&c.id, id).is_some());
     let actions = session
         .int_actions
         .get(&message.sender_network)
         .map(Vec::as_slice);
-    Some(message_actions(message, id, ours, channel, pin, actions, p))
+    Some(message_actions(message, id, ours, channel, (pin, thread), actions, p))
 }
 
 /// A bubble's last line: the time, then its mark beside it. WhatsApp's ticks
@@ -7656,7 +7674,7 @@ fn message_actions<'a>(
     id: &str,
     (mine, editable): (bool, bool),
     channel: bool,
-    pin: Option<bool>,
+    (pin, thread): (Option<bool>, bool),
     actions: Option<&[aflos_integration::Action]>,
     p: &'a theme::Palette,
 ) -> Element<'a, Message> {
@@ -7682,6 +7700,9 @@ fn message_actions<'a>(
             Some(true) => bar = bar.push(action("📌", "Unpin", Message::Pin(id.to_string(), false))),
             Some(false) => bar = bar.push(action("📌", "Pin", Message::Pin(id.to_string(), true))),
             None => {}
+        }
+        if thread {
+            bar = bar.push(action("🧵", "Thread", Message::MeshThread(id.to_string(), message.body.clone())));
         }
     }
     if let Some(can) = actions {

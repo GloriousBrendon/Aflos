@@ -364,7 +364,12 @@ pub(crate) fn chat_actions<'a>(
     };
     // An Aflos chat's panes: its pins.
     if network == Network::Mesh {
-        return vec![flat_mesh("Poll", Message::MeshPollNew), flat_mesh("Pins", Message::PinsOpen), flat_mesh("Search", Message::SearchOpen)];
+        let mut actions = vec![flat_mesh("Poll", Message::MeshPollNew), flat_mesh("Pins", Message::PinsOpen), flat_mesh("Search", Message::SearchOpen)];
+        // A Space channel (not a thread): its threads (SPEC-threads).
+        if crate::mesh_spaces::split(&channel.id).is_some_and(|(_, c)| !c.contains('/')) {
+            actions.push(flat_mesh("Threads", Message::ThreadsOpen));
+        }
+        return actions;
     }
     let Some((_, live)) = state.integrations.by_network(network) else {
         return Vec::new();
@@ -546,12 +551,17 @@ pub(crate) fn threads<'a>(t: &'a Threads, session: &'a Session, p: &'a theme::Pa
         ui::mono(format!("in {}", t.parent), 11.0, p.text_muted()),
     ]
     .spacing(4);
-    // Start one: a name, and a first message (a forum post needs one).
-    let ready = !t.name.trim().is_empty() && !(t.forum && t.text.trim().is_empty());
-    list = list
-        .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).on_input(Message::ThreadName).size(13).padding([5, 8]))
-        .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
-        .push(ui::primary_button(ui::sans("Start", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
+    // Start one: a name, and a first message (a forum post needs one). An
+    // Aflos thread starts from a line instead (SPEC-threads).
+    if t.network == Network::Mesh {
+        list = list.push(ui::mono("Start one from a line's 🧵 button.", 11.0, p.text_muted()));
+    } else {
+        let ready = !t.name.trim().is_empty() && !(t.forum && t.text.trim().is_empty());
+        list = list
+            .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).on_input(Message::ThreadName).size(13).padding([5, 8]))
+            .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
+            .push(ui::primary_button(ui::sans("Start", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
+    }
     if !t.loaded {
         list = list.push(ui::mono("loading…", 11.0, p.text_muted()));
     } else if t.list.is_empty() {
