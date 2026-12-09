@@ -1060,10 +1060,10 @@ fn hint<'a>(verdict: &Option<(bool, String)>, password: &str, confirm: &str, p: 
 
 /// A labelled field. Its label is its ID (labels are unique on any one
 /// screen), so `first_field` can put the focus in it.
-fn field<'a>(label: &'static str, value: &str, on: fn(String) -> Msg, secure: bool, submit: Msg, p: &theme::Palette) -> Element<'a, Message> {
+fn field<'a>(label: &'static str, value: &str, on: fn(String) -> Msg, secure: bool, submit: Msg, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     column![
         ui::mono(label, 11.0, p.text_muted()),
-        text_input("", value)
+        text_input("", value).style(ui::input_style(p, l))
             .id(iced::widget::Id::new(label))
             .on_input(move |v| Message::MeshForm(on(v)))
             .on_submit(Message::MeshForm(submit))
@@ -1138,7 +1138,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
     let (p, l) = (&state.palette, &state.layout);
     let m = &state.mesh;
     let f = &m.form;
-    let field = |label, value, on, secure| field(label, value, on, secure, Msg::Submit, p);
+    let field = |label, value, on, secure| field(label, value, on, secure, Msg::Submit, p, l);
     let title = |sub: &'static str| {
         column![
             ui::logo(true, 90.0),
@@ -1161,7 +1161,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         button(ui::sans("Back", 14.0, Weight::Normal, p.text_bright()))
             .on_press_maybe((!f.busy).then_some(Message::MeshForm(msg)))
             .padding([10, 16])
-            .style(flat_button_style(p))
+            .style(flat_button_style(p, l))
     };
 
     let mut body = match m.identity.as_ref().map(|i| i.state) {
@@ -1169,7 +1169,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         Some(State::Unlocked) => column![],
         Some(State::Locked) if f.forgetting => column![
             title("start over on this device"),
-            ui::sans("This deletes the identity from this device.", 15.0, Weight::Semibold, p.warning()),
+            ui::sans("This deletes the identity from this device.", ui::T_LG, Weight::Semibold, p.warning()),
             text(
                 "Its Aflos chats, friends and files kept here go with it. Your WhatsApp and Discord sign-ins stay. If no other device and no backup has this identity, it's gone for good. If another device has it, link this one again from there afterwards, and remove this device's old entry under Linked devices."
             )
@@ -1180,7 +1180,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
                 button(ui::sans(if f.busy { "One moment…" } else { "Delete it from this device" }, 14.0, Weight::Semibold, p.danger()))
                     .on_press_maybe((!f.busy).then_some(Message::MeshForm(Msg::Forget)))
                     .padding([10, 16])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             ]
             .spacing(8),
         ],
@@ -1204,7 +1204,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
                     button(ui::sans("Choose backup file…", 13.0, Weight::Normal, p.text_bright()))
                         .on_press(Message::MeshForm(Msg::PickBackup))
                         .padding([8, 12])
-                        .style(flat_button_style(p)),
+                        .style(flat_button_style(p, l)),
                     ui::mono(file.unwrap_or_else(|| "none chosen".into()), 12.0, p.text_muted()),
                 ]
                 .spacing(10)
@@ -1254,7 +1254,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         ],
         Some(State::None) => column![
             title("make your identity · 2 of 2"),
-            ui::sans("Your password can't be recovered.", 15.0, Weight::Semibold, p.warning()),
+            ui::sans("Your password can't be recovered.", ui::T_LG, Weight::Semibold, p.warning()),
             text(format!(
                 "There's no account and no server, so there's no reset link. If you forget the username \"{}\" or its password, \
                  this identity and everyone who knows it are gone. Write them down somewhere safe.",
@@ -1309,14 +1309,14 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         button(ui::sans(if s.copied { "Copied" } else { "Copy ID" }, 13.0, Weight::Normal, p.text_bright()))
             .on_press(Message::MeshForm(Msg::CopyId))
             .padding([6, 12])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
     ]
     .spacing(8);
     if let Some(qr) = &m.qr {
         id = id.push(
             container(qr_code(qr).cell_size(4).style(|_| qr_code::Style { cell: iced::Color::BLACK, background: iced::Color::WHITE }))
                 .padding(10)
-                .style(|_| container::Style { background: Some(iced::Color::WHITE.into()), border: iced::border::rounded(8), ..container::Style::default() }),
+                .style(|_| container::Style { background: Some(iced::Color::WHITE.into()), border: iced::border::rounded(l.rounding), ..container::Style::default() }),
         );
     }
 
@@ -1329,7 +1329,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         button(ui::sans("Open Friends →", 13.0, Weight::Normal, p.accent()))
             .on_press(Message::ShowFriends(Tab::Online))
             .padding([4, 0])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
     ]
     .spacing(8);
 
@@ -1343,11 +1343,11 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         button(ui::sans(if s.ticket_copied { "Ticket copied" } else { "Copy test ticket" }, 13.0, Weight::Normal, p.text_bright()))
             .on_press_maybe(s.busy.is_none().then_some(Message::MeshForm(Msg::CopyTicket)))
             .padding([6, 12])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
     ]
     .spacing(8)
     .extend(note("netTicket"))
-    .push(field("THEIR TICKET", &s.ping, Msg::PingInput, false, Msg::Ping, p))
+    .push(field("THEIR TICKET", &s.ping, Msg::PingInput, false, Msg::Ping, p, l))
     .push(action("Ping", "netPing", (!s.ping.trim().is_empty()).then_some(Msg::Ping)))
     .extend(note("netPing"));
     if let Some(pong) = &s.pong {
@@ -1374,7 +1374,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
                 button(ui::sans(if s.busy == Some("deviceRemove") { "One moment…" } else { "Remove" }, 12.0, Weight::Normal, p.danger()))
                     .on_press_maybe(s.busy.is_none().then(|| Message::MeshForm(Msg::RemoveDevice(d.key.clone()))))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         devices = devices.push(line);
@@ -1385,7 +1385,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         Some(Linking::Showing(code, expires)) => {
             let until = Local.timestamp_opt(*expires as i64, 0).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
             devices
-                .push(ui::mono_bold(code.clone(), 22.0, p.text_bright()))
+                .push(ui::mono_bold(code.clone(), ui::T_2XL, p.text_bright()))
                 .push(text(format!("On the new device, choose \"I already have Aflos\" and type this code. It works once, until {until}.")).size(13).color(p.text()))
                 .push(action("Cancel", "linkCancel", Some(Msg::LinkCancel)))
         }
@@ -1399,7 +1399,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     }
 
     let keep = column![
-        switch_row(
+        ui::switch_row(
             "Keep unlocked on this device",
             identity.keyring.as_deref().unwrap_or("Opens without asking. Only as safe as your computer login."),
             identity.keep_unlocked,
@@ -1411,9 +1411,9 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
 
     let password = column![
         heading("change password", p),
-        field("CURRENT PASSWORD", &s.old, Msg::Old, true, Msg::ChangePassword, p),
-        field("NEW PASSWORD", &s.new, Msg::New, true, Msg::ChangePassword, p),
-        field("NEW PASSWORD AGAIN", &s.confirm, Msg::Again, true, Msg::ChangePassword, p),
+        field("CURRENT PASSWORD", &s.old, Msg::Old, true, Msg::ChangePassword, p, l),
+        field("NEW PASSWORD", &s.new, Msg::New, true, Msg::ChangePassword, p, l),
+        field("NEW PASSWORD AGAIN", &s.confirm, Msg::Again, true, Msg::ChangePassword, p, l),
         hint(&s.verdict, &s.new, &s.confirm, p),
         action("Change password", "idChangePassword", can_change(s).then_some(Msg::ChangePassword)),
     ]
@@ -1423,7 +1423,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     let backup = column![
         heading("backup", p),
         text("A file that holds your identity. It opens with your username and your password.").size(12).color(p.text()),
-        field("YOUR PASSWORD", &s.export_password, Msg::ExportPassword, true, Msg::Export, p),
+        field("YOUR PASSWORD", &s.export_password, Msg::ExportPassword, true, Msg::Export, p, l),
         action("Export a backup…", "idExport", (!s.export_password.is_empty()).then_some(Msg::Export)),
     ]
     .spacing(8)
@@ -1461,7 +1461,8 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
             Msg::RemovePassword,
             true,
             Msg::RemoveIdentity,
-            p
+            p,
+            l,
         ),
         button(ui::sans(remove_label, 13.0, Weight::Semibold, p.danger()))
             .on_press_maybe(
@@ -1469,7 +1470,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
                     .then_some(Message::MeshForm(Msg::RemoveIdentity))
             )
             .padding([6, 12])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
     ]
     .spacing(8)
     .extend(note("idRemove"));
@@ -1519,7 +1520,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
         text("Type a friend's code (or paste their ID or mesh:// link), then send them a request. The safety number lets you check, together, that nobody is in the middle.")
             .size(12)
             .color(p.text()),
-        field("THEIR CODE OR ID", &s.check, Msg::CheckInput, false, Msg::Check, p),
+        field("THEIR CODE OR ID", &s.check, Msg::CheckInput, false, Msg::Check, p, l),
         action("Check", if s.busy == Some("codeResolve") { "codeResolve" } else { "safetyNumber" }, (!s.check.trim().is_empty()).then_some(Msg::Check)),
     ]
     .spacing(8)
@@ -1529,7 +1530,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
         let groups: Vec<&str> = safety.number.split_whitespace().collect();
         let mut digits = column![].spacing(4);
         for line in groups.chunks(4) {
-            digits = digits.push(text(line.join("  ")).font(iced::Font::MONOSPACE).size(15).color(p.text_bright()));
+            digits = digits.push(text(line.join("  ")).font(iced::Font::MONOSPACE).size(ui::T_LG).color(p.text_bright()));
         }
         if let Some(code) = &s.resolved {
             check = check.push(ui::sans(format!("The code {code} is this ID:"), 12.0, Weight::Normal, p.text()));
@@ -1539,7 +1540,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
             check = check.push(
                 container(qr_code(qr).cell_size(3).style(|_| qr_code::Style { cell: iced::Color::BLACK, background: iced::Color::WHITE }))
                     .padding(10)
-                    .style(|_| container::Style { background: Some(iced::Color::WHITE.into()), border: iced::border::rounded(8), ..container::Style::default() }),
+                    .style(|_| container::Style { background: Some(iced::Color::WHITE.into()), border: iced::border::rounded(l.rounding), ..container::Style::default() }),
             );
         }
         let social = &m.social;
@@ -1550,7 +1551,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
                 button(ui::sans(label, 12.0, Weight::Normal, p.text_bright()))
                     .on_press_maybe(s.busy.is_none().then(|| Message::MeshForm(Msg::Verify(friend.id.clone(), verified))))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         } else if social.blocked.iter().any(|b| b.id == them) {
             check = check.push(ui::sans("You've blocked them. Unblock them under Blocked first.", 12.0, Weight::Normal, p.warning()));
@@ -1564,7 +1565,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
                     .push(action("Add friend", "friendRequest", Some(Msg::SendRequest))),
                 None => check
                     .push(text("Adding them shows them nothing. Ask them to add you too: you're friends once both have.").size(12).color(p.text()))
-                    .push(field("SAVE THEM AS (OPTIONAL)", &s.nick, Msg::Nick, false, Msg::AddById, p))
+                    .push(field("SAVE THEM AS (OPTIONAL)", &s.nick, Msg::Nick, false, Msg::AddById, p, l))
                     .push(action("Add by ID", "friendAdd", Some(Msg::AddById))),
             };
         }
@@ -1598,17 +1599,17 @@ fn add_view(state: &App) -> Element<'_, Message> {
         let copied = s.code_copied.as_deref() == Some(c.code.as_str());
         codes = codes.push(
             row![
-                ui::mono_bold(c.code.clone(), 15.0, if new { p.accent() } else { p.text_bright() }),
+                ui::mono_bold(c.code.clone(), ui::T_LG, if new { p.accent() } else { p.text_bright() }),
                 info,
                 Space::new().width(Length::Fill),
                 button(ui::sans(if copied { "Copied" } else { "Copy" }, 12.0, Weight::Normal, p.text_bright()))
                     .on_press(Message::MeshForm(Msg::CopyCode(c.code.clone())))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
                 button(ui::sans("Revoke", 12.0, Weight::Normal, p.danger()))
                     .on_press_maybe(s.busy.is_none().then(|| Message::MeshForm(Msg::RevokeCode(c.code.clone()))))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             ]
             .spacing(10)
             .align_y(iced::Alignment::Center),
@@ -1624,7 +1625,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
     ))
     .on_press(Message::OpenAddFriendDialog)
     .padding([4, 0])
-    .style(flat_button_style(p));
+    .style(flat_button_style(p, l));
     column![codes, check, others]
         .spacing(22)
         .max_width(560)
@@ -1659,18 +1660,10 @@ pub(crate) fn home(state: &App) -> Option<Element<'_, Message>> {
     Some(page.into())
 }
 
-/// A flat button whose label is made at runtime.
-fn small_owned<'a>(label: String, color: iced::Color, msg: Msg, p: &'a theme::Palette) -> Element<'a, Message> {
-    button(ui::sans(label, 12.0, Weight::Normal, color))
-        .on_press(Message::MeshForm(msg))
-        .padding([4, 10])
-        .style(flat_button_style(p))
-        .into()
-}
-
 /// Friends (SPEC-social): our status, requests to us, friends, the ones we
 /// asked, and who we've blocked.
 fn friends_view(state: &App) -> Element<'_, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let (social, s) = (&state.mesh.social, &state.mesh.settings);
     let free = s.busy.is_none();
@@ -1678,7 +1671,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         button(ui::sans(label, 12.0, Weight::Normal, color))
             .on_press_maybe(free.then_some(Message::MeshForm(msg)))
             .padding([4, 10])
-            .style(flat_button_style(p))
+            .style(flat_button_style(p, l))
     };
     let line = |name: String, detail: String| {
         // Fills the row and wraps, so the buttons beside it always fit.
@@ -1692,7 +1685,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         let on = tab == t;
         let label = ui::sans(label, 13.0, if on { Weight::Semibold } else { Weight::Normal }, if on { p.text_bright() } else { p.text() });
         let b = ui::row_button(label, Message::ShowFriends(t), on, p, &state.layout).width(Length::Shrink).padding([4, 12]);
-        if t == Tab::Add { b.style(flat_button_style(p)) } else { b }
+        if t == Tab::Add { b.style(flat_button_style(p, l)) } else { b }
     };
     // Pending: who we've added, and Top 8 asks waiting on us.
     let asks = state.mesh.profile.top8.asks.len();
@@ -1702,7 +1695,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         format!("Pending ({asks})")
     };
     let tabs = row![
-        ui::sans("Friends", 15.0, Weight::Semibold, p.text_bright()),
+        ui::sans("Friends", ui::T_LG, Weight::Semibold, p.text_bright()),
         tab_button("Online".into(), Tab::Online),
         tab_button("All".into(), Tab::All),
         tab_button(pending, Tab::Pending),
@@ -1712,7 +1705,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         button(ui::sans("Your profile", 13.0, Weight::Normal, p.accent()))
             .on_press(Message::Profile(crate::profile_ui::Msg::Edit))
             .padding([4, 10])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
         Space::new().width(Length::Fill),
         ui::mono("STATUS", 11.0, p.text_muted()),
         pick_list(STATUSES.map(|(l, _)| l).to_vec(), Some(status), |l| Message::MeshForm(Msg::Status(l))).padding(6),
@@ -1746,11 +1739,11 @@ fn friends_view(state: &App) -> Element<'_, Message> {
                     button(ui::sans("Allow", 12.0, Weight::Normal, p.success()))
                         .on_press(to(crate::profile_ui::Msg::Answer(id.clone(), true)))
                         .padding([4, 10])
-                        .style(flat_button_style(p)),
+                        .style(flat_button_style(p, l)),
                     button(ui::sans("Not now", 12.0, Weight::Normal, p.text_bright()))
                         .on_press(to(crate::profile_ui::Msg::Answer(id.clone(), false)))
                         .padding([4, 10])
-                        .style(flat_button_style(p)),
+                        .style(flat_button_style(p, l)),
                 ]
                 .spacing(10)
                 .align_y(iced::Alignment::Center),
@@ -1767,16 +1760,15 @@ fn friends_view(state: &App) -> Element<'_, Message> {
                 let mut pick = column![ui::mono("NEW GROUP: PICK 2 TO 9 FRIENDS", 11.0, p.text_muted())].spacing(4);
                 for f in &social.friends {
                     let on = picked.contains(&f.id);
-                    let label = format!("{} {}", if on { "☑" } else { "☐" }, friend_name(f));
-                    pick = pick.push(small_owned(label, if on { p.text_bright() } else { p.text() }, Msg::GroupPick(f.id.clone()), p));
+                    pick = pick.push(ui::toggle(friend_name(f), on, Some(Message::MeshForm(Msg::GroupPick(f.id.clone()))), p, l));
                 }
                 let ready = (2..=9).contains(&picked.len()) && !name.trim().is_empty();
-                col = col.push(pick).push(field("GROUP NAME", name, Msg::GroupName, false, Msg::GroupCreate, p)).push(
+                col = col.push(pick).push(field("GROUP NAME", name, Msg::GroupName, false, Msg::GroupCreate, p, l)).push(
                     row![
                         button(ui::sans("Create", 12.0, Weight::Normal, p.accent()))
                             .on_press_maybe(ready.then_some(Message::MeshForm(Msg::GroupCreate)))
                             .padding([4, 10])
-                            .style(flat_button_style(p)),
+                            .style(flat_button_style(p, l)),
                         small("Cancel", p.text_bright(), Msg::NewGroup(false)),
                     ]
                     .spacing(4),
@@ -1797,7 +1789,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         col = col.push(ui::sans(empty, 13.0, Weight::Normal, p.text_muted()));
     }
     if listing && social.friends.is_empty() {
-        col = col.push(button(ui::sans("Add friend →", 12.0, Weight::Normal, p.accent())).on_press(Message::ShowFriends(Tab::Add)).padding([4, 10]).style(flat_button_style(p)));
+        col = col.push(button(ui::sans("Add friend →", 12.0, Weight::Normal, p.accent())).on_press(Message::ShowFriends(Tab::Add)).padding([4, 10]).style(flat_button_style(p, l)));
     }
     for f in shown {
         let pinging = s.busy == Some("netPingId") && s.pinging.as_deref() == Some(f.id.as_str());
@@ -1816,7 +1808,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
                 button(ui::sans("Profile", 12.0, Weight::Normal, p.accent()))
                     .on_press(Message::Profile(crate::profile_ui::Msg::Open(f.id.clone())))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
                 button(ui::sans("Message", 12.0, Weight::Normal, p.accent()))
                     .on_press(Message::WebChatSelected(WebChat {
                         network: Network::Mesh,
@@ -1825,8 +1817,8 @@ fn friends_view(state: &App) -> Element<'_, Message> {
                         dm: true
                     }))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
-                button(ui::sans("Call", 12.0, Weight::Normal, p.accent())).on_press_maybe(call).padding([4, 10]).style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
+                button(ui::sans("Call", 12.0, Weight::Normal, p.accent())).on_press_maybe(call).padding([4, 10]).style(flat_button_style(p, l)),
                 small(if pinging { "Pinging…" } else { "Ping" }, p.text_bright(), Msg::PingContact(f.id.clone())),
                 small("Remove", p.danger(), Msg::Remove(f.id.clone())),
                 small("Block", p.danger(), Msg::Block(f.id.clone())),
@@ -1835,7 +1827,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
             .wrap(),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center), crate::people::Person::Mesh(f.id.clone())));
+        .align_y(iced::Alignment::Center), crate::people::Person::Mesh(f.id.clone()), l));
         if let Some((_, pong)) = s.contact_pong.as_ref().filter(|(id, _)| *id == f.id) {
             col = col.push(ui::sans(format!("{} answered · {}", pong.name, pong_line(pong)), 12.0, Weight::Normal, p.success()));
         }

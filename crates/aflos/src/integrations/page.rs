@@ -29,7 +29,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
     let ui_state = &state.integrations.install;
     let mut col = column![
         column![
-            ui::sans("Integrations", 22.0, Weight::Semibold, p.text_bright()),
+            ui::sans("Integrations", ui::T_2XL, Weight::Semibold, p.text_bright()),
             text("Other networks come to Aflos as integrations: programs other people make and publish. Install one by its GitHub link, or from a zip.")
                 .size(13)
                 .color(p.text_muted()),
@@ -62,7 +62,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
             text_input(
                 "https://github.com/someone/their-integration",
                 &ui_state.link
-            )
+            ).style(ui::input_style(p, l))
             .on_input(|s| act(Act::InstallLink(s)))
             .on_submit(act(Act::InstallFromLink))
             .padding([8, 10])
@@ -74,7 +74,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         button(ui::sans("Choose a zip…", 13.0, Weight::Normal, p.text()))
             .on_press_maybe((!ui_state.busy).then(|| act(Act::InstallPickZip)))
             .padding([6, 10])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
     ]
     .spacing(8);
     col = col.push(box_);
@@ -133,7 +133,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
                 ))
                 .on_press_maybe((!ui_state.busy).then(|| act(Act::Update(entry.id.clone()))))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             );
         }
         list = list.push(line);
@@ -147,7 +147,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         ))
         .on_press(act(Act::CheckUpdates))
         .padding([4, 10])
-        .style(flat_button_style(p)),
+        .style(flat_button_style(p, l)),
     );
     col = col.push(list);
     if !state.integrations.paused.is_empty() {
@@ -227,9 +227,12 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
     col = col.push(
         container(text(note).size(13).color(p.text()))
             .padding([10, 12])
-            .style(move |_| container::Style {
-                border: iced::border::rounded(8).color(warn).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    border: iced::border::rounded(radius).color(warn).width(1),
+                    ..container::Style::default()
+                }
             }),
     );
     col = col.push(
@@ -237,7 +240,7 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
             button(ui::sans("Cancel", 13.0, Weight::Normal, p.text()))
                 .on_press(act(Act::InstallCancel))
                 .padding([8, 14])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             Space::new().width(Length::Fill),
             ui::primary_button(
                 ui::sans("Install", 13.0, Weight::Semibold, p.accent_text()),
@@ -252,9 +255,12 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
     let edge = p.border_ctrl();
     container(col)
         .padding(16)
-        .style(move |_| container::Style {
-            border: iced::border::rounded(10).color(edge).width(1),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -273,6 +279,7 @@ fn name_of(state: &App, id: &str) -> String {
 
 /// A dialog card over everything, on a dimmed backdrop.
 fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let (fill, edge, scrim) = (
         p.surface(),
@@ -284,10 +291,13 @@ fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Elemen
         container(body.spacing(14))
             .padding(22)
             .max_width(480)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: iced::border::rounded(10).color(edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::border::rounded(radius).color(edge).width(1),
+                    ..container::Style::default()
+                }
             }),
     )
     .width(Length::Fill)
@@ -309,7 +319,7 @@ pub(crate) fn crash_dialog<'a>(state: &'a App, id: &'a str) -> Element<'a, Messa
         button(ui::sans(label, 13.0, Weight::Normal, p.text()))
             .on_press(press)
             .padding([8, 12])
-            .style(flat_button_style(p))
+            .style(flat_button_style(p, l))
     };
     dialog(
         state,
@@ -387,6 +397,7 @@ pub(crate) fn moved_notice<'a>(state: &'a App) -> Element<'a, Message> {
 
 /// Each paused integration with its Start.
 fn paused_list<'a>(state: &'a App) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let mut list = column![].spacing(6);
     for entry in state
@@ -407,7 +418,7 @@ fn paused_list<'a>(state: &'a App) -> Element<'a, Message> {
                 button(ui::sans("Start", 13.0, Weight::Normal, p.accent()))
                     .on_press(act(Act::Resume(entry.id.clone())))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -433,7 +444,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
             ))
             .on_press(act(Act::Rescue(true)))
             .padding([6, 10])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
         )
         .width(Length::Fill)
         .height(Length::Fill)
@@ -474,7 +485,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
                 button(ui::sans("Start", 13.0, Weight::Normal, p.text()))
                     .on_press(act(Act::Resume(entry.id.clone())))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         line = line
@@ -487,7 +498,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
                 ))
                 .on_press(act(Act::Off(entry.id.clone(), !entry.off)))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             )
             .push(
                 button(ui::sans(
@@ -498,7 +509,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
                 ))
                 .on_press(act(Act::Remove(entry.id.clone())))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             );
         list = list.push(line);
     }
@@ -527,6 +538,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
 /// The official integrations Aflos lists (spec Q2), each a press away from
 /// its consent card. Nothing while there are none.
 fn official_list<'a>(state: &'a App) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     if install::OFFICIAL.is_empty() {
         return Space::new().into();
@@ -539,7 +551,7 @@ fn official_list<'a>(state: &'a App) -> Element<'a, Message> {
                 button(ui::sans("Install", 13.0, Weight::Normal, p.accent()))
                     .on_press(act(Act::InstallOfficial(link.to_string())))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             ]
             .align_y(iced::Alignment::Center),
         );

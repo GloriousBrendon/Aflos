@@ -399,12 +399,12 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
     if call.state == "ringing" {
         controls = controls
             .push(
-                button(text("Accept").size(13))
+                ui::primary_button(text("Accept").size(13), None, p, l)
                     .on_press(act(Msg::Answer))
                     .padding(8),
             )
             .push(
-                button(text("Decline").size(13))
+                ui::danger_button(text("Decline").size(13), None, p, l)
                     .on_press(act(Msg::Hangup))
                     .padding(8),
             );
@@ -462,6 +462,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         None => crate::people::on_right(
             crate::profile_ui::face(state, &call.with, &title, 24.0),
             crate::people::Person::Mesh(call.with.clone()),
+            l,
         ),
         Some(_) => ui::icon(ui::Icon::Phone, 17.0, p.accent()),
     };
@@ -469,7 +470,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         row![
             lead,
             ui::mono_bold(Network::Mesh.tag(), 12.0, net_color(Network::Mesh, p)),
-            text(title).size(15).color(p.text_bright()),
+            text(title).size(ui::T_LG).color(p.text_bright()),
             text(status)
                 .size(13)
                 .color(p.text_muted())
@@ -486,10 +487,10 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         for (i, path) in state.mesh.soundboard.iter().enumerate() {
             let name = std::path::Path::new(path).file_stem().map_or_else(|| path.clone(), |s| s.to_string_lossy().into_owned());
             board = board
-                .push(button(text(name).size(12)).on_press(act(Msg::SoundPlay(i))).padding([4, 10]).style(flat_button_style(p)))
-                .push(button(text("×").size(12).color(p.text_muted())).on_press(act(Msg::SoundRemove(i))).padding([4, 6]).style(flat_button_style(p)));
+                .push(button(text(name).size(12)).on_press(act(Msg::SoundPlay(i))).padding([4, 10]).style(flat_button_style(p, l)))
+                .push(button(text("×").size(12).color(p.text_muted())).on_press(act(Msg::SoundRemove(i))).padding([4, 6]).style(flat_button_style(p, l)));
         }
-        board = board.push(button(text("Add sound…").size(12)).on_press(act(Msg::SoundAdd)).padding([4, 10]).style(flat_button_style(p)));
+        board = board.push(button(text("Add sound…").size(12)).on_press(act(Msg::SoundAdd)).padding([4, 10]).style(flat_button_style(p, l)));
         body = body.push(board.wrap());
     }
     // What the others offer: watch to receive (SPEC-video V4).
@@ -504,7 +505,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
                 (false, true) => (format!("{what}: full"), None),
                 (false, false) => (format!("Watch {what}"), Some(act(Msg::Watch(offer.who.clone(), offer.track.clone(), true)))),
             };
-            offers = offers.push(button(text(label).size(12)).on_press_maybe(msg).padding([4, 10]).style(flat_button_style(p)));
+            offers = offers.push(button(text(label).size(12)).on_press_maybe(msg).padding([4, 10]).style(flat_button_style(p, l)));
         }
         body = body.push(offers);
     }
@@ -512,13 +513,13 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         let fps = share_fps(&state.mesh);
         let rate = row![
             ui::mono("FRAME RATE", 11.0, p.text_muted()),
-            button(text("15 fps").size(12)).on_press(act(Msg::ShareFps(15))).padding([4, 10]).style(flat_button_style(p)),
-            button(text("30 fps").size(12)).on_press(act(Msg::ShareFps(30))).padding([4, 10]).style(flat_button_style(p)),
+            button(text("15 fps").size(12)).on_press(act(Msg::ShareFps(15))).padding([4, 10]).style(flat_button_style(p, l)),
+            button(text("30 fps").size(12)).on_press(act(Msg::ShareFps(30))).padding([4, 10]).style(flat_button_style(p, l)),
             ui::mono(if fps == 30 { "1080p30" } else { "1080p15" }, 11.0, p.accent()),
             button(text(if state.mesh.share_quiet { "Sound: off" } else { "Sound: on" }).size(12))
                 .on_press(act(Msg::ShareSound(state.mesh.share_quiet)))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
@@ -531,7 +532,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         ));
     }
     let tiles = state.video.iter().filter(|(id, _)| id.starts_with(TILE)).map(|(_, t)| t);
-    if let Some(tiles) = video_tiles(tiles, big(state), p) {
+    if let Some(tiles) = video_tiles(tiles, big(state), p, l) {
         body = body.push(tiles);
     }
     let bar = container(body)
@@ -541,7 +542,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
         let (surface, border) = (p.surface_alt(), p.border());
         move |_| container::Style {
             background: Some(surface.into()),
-            border: iced::border::rounded(8).color(border).width(1),
+            border: iced::border::rounded(l.rounding).color(border).width(1),
             ..container::Style::default()
         }
     });
@@ -620,7 +621,7 @@ pub(crate) fn voice_row<'a>(
             left: 32.0,
             ..iced::Padding::ZERO
         });
-        col = col.push(crate::people::on_right(who, crate::people::Person::Mesh(id.clone())));
+        col = col.push(crate::people::on_right(who, crate::people::Person::Mesh(id.clone()), l));
     }
     col.into()
 }

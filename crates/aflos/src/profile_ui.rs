@@ -976,24 +976,12 @@ fn on_accent<'a>(t: impl text::IntoFragment<'a>, p: &theme::Palette) -> iced::wi
     ui::sans(t, 13.0, Weight::Normal, p.accent_text())
 }
 
-fn flat<'a>(t: impl text::IntoFragment<'a>, msg: Msg, p: &theme::Palette) -> Element<'a, Message> {
+fn flat<'a>(t: impl text::IntoFragment<'a>, msg: Msg, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     button(ui::sans(t, 12.0, Weight::Normal, p.text()))
         .on_press(to(msg))
         .padding([4, 10])
-        .style(flat_style(p))
+        .style(crate::flat_button_style(p, l))
         .into()
-}
-
-/// `flat_button_style`, holding its colors rather than the palette, so a
-/// profile's own palette can draw it.
-fn flat_style(p: &theme::Palette) -> impl Fn(&IcedTheme, button::Status) -> button::Style + use<> {
-    let (fg, hover) = (p.text(), p.surface_alt());
-    move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered).then(|| hover.into()),
-        text_color: fg,
-        border: iced::border::rounded(6),
-        ..button::Style::default()
-    }
 }
 
 /// A picture by its path, from the session's images, or a placeholder.
@@ -1026,6 +1014,7 @@ fn picture<'a>(
 
 /// A profile, drawn in its own colors (PR4 to PR10).
 fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &m.palette;
     let pr = &state.mesh.profile;
     let body_text = |t: String| -> Element<'a, Message> {
@@ -1061,10 +1050,10 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
             }
             Block::Links(links) if !links.is_empty() => {
                 let mut list = column![].spacing(4);
-                for (l, url) in links {
+                for (label, url) in links {
                     // The full URL shows; it opens only after a confirm (PR6).
                     let line = row![
-                        ui::sans(l, 13.0, Weight::Semibold, p.accent()),
+                        ui::sans(label, 13.0, Weight::Semibold, p.accent()),
                         ui::mono(url.clone(), 11.0, p.text_muted())
                     ]
                     .spacing(10);
@@ -1072,7 +1061,7 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
                         button(line)
                             .on_press(to(Msg::Link(url)))
                             .padding([2, 4])
-                            .style(flat_style(p)),
+                            .style(crate::flat_button_style(p, l)),
                     );
                 }
                 list.into()
@@ -1093,17 +1082,14 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
                         .map(|s| format!(" · {}:{:02}", s / 60, s % 60))
                         .unwrap_or_default();
                     let playing = pr.playing.as_ref().is_some_and(|(at, _)| at == path);
-                    let (t, msg) = match playing {
-                        true => (format!("■ Stop{len}"), Msg::Stop),
-                        false => (
-                            format!("▶ Play the profile song{len}"),
-                            Msg::Play(path.clone()),
-                        ),
+                    let (glyph, t, msg) = match playing {
+                        true => (ui::Icon::Close, format!("Stop{len}"), Msg::Stop),
+                        false => (ui::Icon::Play, format!("Play the profile song{len}"), Msg::Play(path.clone())),
                     };
-                    button(ui::sans(t, 13.0, Weight::Semibold, p.accent_text()))
+                    button(ui::icon_text(glyph, t, 13.0, p.accent_text()))
                         .on_press(to(msg))
                         .padding([6, 12])
-                        .style(ui_primary(p))
+                        .style(ui_primary(p, l))
                         .into()
                 }
                 Some((None, _)) => {
@@ -1162,12 +1148,12 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
     }
 }
 
-fn ui_primary(p: &theme::Palette) -> impl Fn(&IcedTheme, button::Status) -> button::Style + use<> {
-    let (fill, fg) = (p.accent(), p.accent_text());
+fn ui_primary(p: &theme::Palette, l: &theme::Layout) -> impl Fn(&IcedTheme, button::Status) -> button::Style + use<> {
+    let (fill, fg, radius) = (p.accent(), p.accent_text(), l.control_radius());
     move |_, _| button::Style {
         background: Some(fill.into()),
         text_color: fg,
-        border: iced::border::rounded(6),
+        border: iced::border::rounded(radius),
         ..button::Style::default()
     }
 }
@@ -1175,17 +1161,18 @@ fn ui_primary(p: &theme::Palette) -> impl Fn(&IcedTheme, button::Status) -> butt
 /// The profile screen or the editor, in place of the chat pane, while one
 /// is open.
 pub(crate) fn page<'a>(session: &'a Session, state: &'a App) -> Option<Element<'a, Message>> {
+    let l = &state.layout;
     let pr = &state.mesh.profile;
     let p = &state.palette;
     let page = pr.page.as_ref()?;
     let me = state.mesh.my_id().unwrap_or_default();
-    let mut bar = row![flat("← Back", Msg::Close, p)]
+    let mut bar = row![flat("← Back", Msg::Close, p, l)]
         .spacing(8)
         .align_y(iced::Alignment::Center);
     let content: Element<'a, Message> = match page {
         Page::View(id) => {
             if *id == me {
-                bar = bar.push(flat("Edit profile", Msg::Edit, p));
+                bar = bar.push(flat("Edit profile", Msg::Edit, p, l));
             } else {
                 bar = bar.push(top8_controls(id, state));
             }
@@ -1238,7 +1225,7 @@ fn link_dialog<'a>(url: &'a str, p: &theme::Palette, l: &theme::Layout) -> Eleme
         ),
         ui::mono(url, 12.0, p.text()),
         row![
-            flat("Cancel", Msg::LinkCancel, p),
+            flat("Cancel", Msg::LinkCancel, p, l),
             ui::primary_button(on_accent("Open", p), Some(to(Msg::LinkOpen)), p, l)
         ]
         .spacing(8),
@@ -1262,19 +1249,21 @@ fn link_dialog<'a>(url: &'a str, p: &theme::Palette, l: &theme::Layout) -> Eleme
 
 /// On a friend's profile: the Top 8 ask and answer, as things stand.
 fn top8_controls<'a>(id: &str, state: &'a App) -> Element<'a, Message> {
+    let l = &state.layout;
     let (t, p) = (&state.mesh.profile.top8, &state.palette);
     let id = id.to_owned();
     let has = |list: &[String]| list.contains(&id);
     let mut r = row![].spacing(8);
     if has(&t.asks) {
         r = r.push(label("They'd like to show you in their Top 8.", p));
-        r = r.push(flat("Allow", Msg::Answer(id.clone(), true), p));
-        r = r.push(flat("Not now", Msg::Answer(id.clone(), false), p));
+        r = r.push(flat("Allow", Msg::Answer(id.clone(), true), p, l));
+        r = r.push(flat("Not now", Msg::Answer(id.clone(), false), p, l));
     } else if has(&t.let_show) {
         r = r.push(flat(
             "Stop letting them show you",
             Msg::Withdraw(id.clone()),
             p,
+            l,
         ));
     }
     if t.may_show.iter().any(|m| m.id == id) {
@@ -1282,7 +1271,7 @@ fn top8_controls<'a>(id: &str, state: &'a App) -> Element<'a, Message> {
     } else if has(&t.asked) {
         r = r.push(ui::mono("asked for your Top 8", 11.0, p.text_muted()));
     } else {
-        r = r.push(flat("Ask to show them in your Top 8", Msg::Ask(id), p));
+        r = r.push(flat("Ask to show them in your Top 8", Msg::Ask(id), p, l));
     }
     r.into()
 }
@@ -1302,8 +1291,8 @@ fn editor<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
             row![
                 label(what, p).width(110),
                 ui::mono(name, 11.0, p.text_muted()).width(Length::Fill),
-                flat("Choose…", Msg::Pick(slot), p),
-                flat("Clear", Msg::Clear(slot), p)
+                flat("Choose…", Msg::Pick(slot), p, l),
+                flat("Clear", Msg::Clear(slot), p, l)
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)
@@ -1318,18 +1307,18 @@ fn editor<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
             label("Gallery", p).width(110),
             ui::mono(format!("{} of 12", e.gallery.len()), 11.0, p.text_muted())
                 .width(Length::Fill),
-            flat("Add…", Msg::Pick(Slot::Gallery), p),
-            flat("Clear", Msg::Clear(Slot::Gallery), p)
+            flat("Add…", Msg::Pick(Slot::Gallery), p, l),
+            flat("Clear", Msg::Clear(Slot::Gallery), p, l)
         ]
         .spacing(8),
         file_row("Song", Slot::Song, e.song.as_ref()),
         ui::section("Bio", p),
-        text_editor(&e.bio)
+        text_editor(&e.bio).style(ui::editor_style(p, l))
             .on_action(|a| to(Msg::Bio(a)))
             .height(120)
             .placeholder("A few lines about you. **bold**, *italic*, links."),
         ui::section("Status", p),
-        text_input("What you're up to", &e.status)
+        text_input("What you're up to", &e.status).style(ui::input_style(p, l))
             .on_input(|s| to(Msg::Status(s)))
             .padding(8),
         ui::section("Links", p),
@@ -1338,27 +1327,27 @@ fn editor<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
     for (i, (label_text, url)) in e.links.iter().enumerate() {
         form = form.push(
             row![
-                text_input("Label", label_text)
+                text_input("Label", label_text).style(ui::input_style(p, l))
                     .on_input(move |s| to(Msg::LinkLabel(i, s)))
                     .padding(6)
                     .width(160),
-                text_input("https://…", url)
+                text_input("https://…", url).style(ui::input_style(p, l))
                     .on_input(move |s| to(Msg::LinkUrl(i, s)))
                     .padding(6),
-                flat("Remove", Msg::RemoveLink(i), p),
+                flat("Remove", Msg::RemoveLink(i), p, l),
             ]
             .spacing(6),
         );
     }
-    form = form.push(flat("Add a link", Msg::AddLink, p));
+    form = form.push(flat("Add a link", Msg::AddLink, p, l));
     form = form.push(ui::section("Blocks, in order", p));
     for (i, b) in e.blocks.iter().enumerate() {
         form = form.push(
             row![
                 label(*b, p).width(Length::Fill),
-                flat("↑", Msg::BlockMove(i, true), p),
-                flat("↓", Msg::BlockMove(i, false), p),
-                flat("Remove", Msg::Block(b, false), p)
+                flat("↑", Msg::BlockMove(i, true), p, l),
+                flat("↓", Msg::BlockMove(i, false), p, l),
+                flat("Remove", Msg::Block(b, false), p, l)
             ]
             .spacing(6),
         );
@@ -1366,21 +1355,18 @@ fn editor<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
     let missing: Vec<Element<'a, Message>> = BLOCKS
         .iter()
         .filter(|b| !e.blocks.contains(*b))
-        .map(|b| flat(format!("+ {b}"), Msg::Block(b, true), p))
+        .map(|b| flat(format!("+ {b}"), Msg::Block(b, true), p, l))
         .collect();
     form = form.push(iced::widget::Row::with_children(missing).spacing(6).wrap());
     form = form.push(ui::section("Top 8", p));
     form = form.push(top8_editor(state));
-    let rice = button(
-        text(format!(
-            "{} Follow my rice: your profile takes Aflos's current colors when you publish",
-            if e.follow_rice { "☑" } else { "☐" }
-        ))
-        .size(13),
-    )
-    .on_press(to(Msg::FollowRice(!e.follow_rice)))
-    .padding([4, 0])
-    .style(flat_button_style(p));
+    let rice = ui::switch_row(
+        "Follow my rice",
+        "Your profile takes Aflos's current colors when you publish",
+        e.follow_rice,
+        Some(to(Msg::FollowRice(!e.follow_rice))),
+        p,
+    );
     form = form.push(rice);
     let publish = ui::primary_button(
         on_accent(if e.busy { "Saving…" } else { "Save" }, p),
@@ -1401,6 +1387,7 @@ fn editor<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
 
 /// Who said yes, to show or not and in what order; asks waiting on us.
 fn top8_editor<'a>(state: &'a App) -> Element<'a, Message> {
+    let l = &state.layout;
     let (t, p) = (&state.mesh.profile.top8, &state.palette);
     let mut col = column![].spacing(6);
     if t.may_show.is_empty() {
@@ -1417,11 +1404,11 @@ fn top8_editor<'a>(state: &'a App) -> Element<'a, Message> {
             Some(i) => {
                 r = r.push(ui::mono(format!("#{}", i + 1), 11.0, p.text_muted()));
                 r = r
-                    .push(flat("↑", Msg::Move(m.id.clone(), true), p))
-                    .push(flat("↓", Msg::Move(m.id.clone(), false), p));
-                r = r.push(flat("Don't show", Msg::Show(m.id.clone(), false), p));
+                    .push(flat("↑", Msg::Move(m.id.clone(), true), p, l))
+                    .push(flat("↓", Msg::Move(m.id.clone(), false), p, l));
+                r = r.push(flat("Don't show", Msg::Show(m.id.clone(), false), p, l));
             }
-            None if t.shown.len() < 8 => r = r.push(flat("Show", Msg::Show(m.id.clone(), true), p)),
+            None if t.shown.len() < 8 => r = r.push(flat("Show", Msg::Show(m.id.clone(), true), p, l)),
             None => r = r.push(ui::mono("8 shown already", 11.0, p.text_muted())),
         }
         col = col.push(r);
@@ -1437,8 +1424,8 @@ fn top8_editor<'a>(state: &'a App) -> Element<'a, Message> {
                     p
                 )
                 .width(Length::Fill),
-                flat("Allow", Msg::Answer(id.clone(), true), p),
-                flat("Not now", Msg::Answer(id.clone(), false), p)
+                flat("Allow", Msg::Answer(id.clone(), true), p, l),
+                flat("Not now", Msg::Answer(id.clone(), false), p, l)
             ]
             .spacing(6),
         );
@@ -1454,6 +1441,7 @@ pub(crate) fn card_form<'a>(space: &'a mesh::Space, state: &'a App) -> Element<'
             "Edit your card in this Space",
             Msg::CardOpen(space.id.clone()),
             p,
+            l,
         );
     };
     let avatar = c
@@ -1470,21 +1458,21 @@ pub(crate) fn card_form<'a>(space: &'a mesh::Space, state: &'a App) -> Element<'
             11.0,
             p.text_muted()
         ),
-        text_input("Name", &c.name)
+        text_input("Name", &c.name).style(ui::input_style(p, l))
             .on_input(|s| to(Msg::CardName(s)))
             .padding(6),
-        text_input("One line (up to 190 characters)", &c.line)
+        text_input("One line (up to 190 characters)", &c.line).style(ui::input_style(p, l))
             .on_input(|s| to(Msg::CardLine(s)))
             .padding(6),
         row![
             label("Avatar", p),
             ui::mono(avatar, 11.0, p.text_muted()).width(Length::Fill),
-            flat("Choose…", Msg::CardPick, p),
-            flat("Clear", Msg::CardClear, p)
+            flat("Choose…", Msg::CardPick, p, l),
+            flat("Clear", Msg::CardClear, p, l)
         ]
         .spacing(8),
         row![
-            flat("Cancel", Msg::CardCancel, p),
+            flat("Cancel", Msg::CardCancel, p, l),
             ui::primary_button(on_accent("Save card", p), Some(to(Msg::CardSave)), p, l)
         ]
         .spacing(8),
@@ -1497,7 +1485,7 @@ pub(crate) fn card_form<'a>(space: &'a mesh::Space, state: &'a App) -> Element<'
 pub(crate) fn hide_controls<'a>(
     space: &str,
     m: &'a mesh::SpaceMember,
-    p: &theme::Palette,
+    p: &theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let (space, id) = (space.to_owned(), m.id.clone());
     let h = m.hidden;
@@ -1513,6 +1501,7 @@ pub(crate) fn hide_controls<'a>(
             if h.line { "Show line" } else { "Hide line" },
             Msg::Hide(space.clone(), id.clone(), what),
             p,
+            l,
         ));
     }
     if m.avatar.is_some() || h.avatar {
@@ -1530,6 +1519,7 @@ pub(crate) fn hide_controls<'a>(
             },
             Msg::Hide(space, id, what),
             p,
+            l,
         ));
     }
     r.into()
