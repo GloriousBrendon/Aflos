@@ -402,10 +402,12 @@ fn controls<'a>(
     } else {
         ui::Icon::Mic
     };
-    controls = controls.push(ui::icon_button(
+    controls = controls.push(ui::icon_button_tip(
         mic,
         Some(msg(network, CallAct::Mute)),
         muted,
+        if muted { "Unmute" } else { "Mute" },
+        iced::widget::tooltip::Position::Top,
         p,
         l,
     ));
@@ -415,10 +417,12 @@ fn controls<'a>(
         } else {
             ui::Icon::VideoOff
         };
-        controls = controls.push(ui::icon_button(
+        controls = controls.push(ui::icon_button_tip(
             cam,
             Some(msg(network, CallAct::Camera)),
             !camera,
+            if !camera { "Turn your camera on" } else { "Turn your camera off" },
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ));
@@ -429,10 +433,12 @@ fn controls<'a>(
         } else {
             ui::Icon::ScreenShareOff
         };
-        controls = controls.push(ui::icon_button(
+        controls = controls.push(ui::icon_button_tip(
             share,
             Some(msg(network, CallAct::Screen)),
             !screen,
+            if !screen { "Share your screen" } else { "Stop sharing" },
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ));
@@ -475,10 +481,12 @@ fn call_bar<'a>(
             if call.video { "Voice only" } else { "Answer" },
             false,
         ));
-        row_ = row_.push(ui::icon_button(
+        row_ = row_.push(ui::icon_button_tip(
             ui::Icon::PhoneOff,
             Some(msg(network, CallAct::Decline)),
             true,
+            "Decline",
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ));
@@ -490,10 +498,12 @@ fn call_bar<'a>(
             p,
             l,
         )
-        .push(ui::icon_button(
+        .push(ui::icon_button_tip(
             ui::Icon::PhoneOff,
             Some(msg(network, CallAct::End)),
             true,
+            "End the call",
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ));
@@ -541,17 +551,21 @@ fn voice_bar<'a>(
         ui::Icon::Headphones
     };
     let controls = controls(network, (v.muted, v.camera, v.screen), calls.as_ref(), p, l)
-        .push(ui::icon_button(
+        .push(ui::icon_button_tip(
             deaf,
             Some(msg(network, CallAct::Deafen)),
             v.deafened,
+            if v.deafened { "Undeafen" } else { "Deafen" },
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ))
-        .push(ui::icon_button(
+        .push(ui::icon_button_tip(
             ui::Icon::PhoneOff,
             Some(msg(network, CallAct::Leave)),
             true,
+            "Leave the call",
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ));
@@ -656,12 +670,14 @@ fn ring_bar<'a>(
                 .color(p.text_muted())
                 .width(Length::Fill),
             answer,
-            ui::icon_button(
+            ui::icon_button_tip(
                 ui::Icon::PhoneOff,
                 Some(msg(network, CallAct::Dismiss(room.to_owned()))),
                 true,
+                "Dismiss",
+                iced::widget::tooltip::Position::Top,
                 p,
-                l
+                l,
             ),
         ]
         .spacing(10)

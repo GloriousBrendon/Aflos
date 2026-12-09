@@ -603,7 +603,7 @@ fn checkpoint_b_steps_1_to_6() {
 
     open(&mut b, &news, false);
     send(&mut b, "not mine to post");
-    world.until(&mut b, "refused", |app| session(app).status.is_some());
+    world.until(&mut b, "refused", |app| !session(app).toasts.is_empty());
     assert!(
         !has_row(&b.app, "not mine to post"),
         "nothing posted in #news"

@@ -244,12 +244,7 @@ pub(crate) fn rail_tiles<'a>(
                 space.mentions(),
                 p,
             );
-            iced::widget::tooltip(
-                tile,
-                container(text(&space.name).size(12).color(p.text())).padding([4, 8]),
-                iced::widget::tooltip::Position::Right,
-            )
-            .into()
+            ui::tip(tile, &space.name, iced::widget::tooltip::Position::Right, p, l)
         })
         .collect()
 }
@@ -981,9 +976,6 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
     let close = act("Close", p.text_bright(), Some(Msg::Settings(None)), p, l);
     let mut col = column![row![title.width(Length::Fill), close].align_y(iced::Alignment::Center)]
         .spacing(10);
-    if let Some(status) = &session.status {
-        col = col.push(ui::mono(status.clone(), 11.0, p.danger()));
-    }
     if space.ended {
         let ended = "The owner ended this Space: nothing in it changes any more.";
         col = col.push(text(ended).size(13).color(p.text_muted()));

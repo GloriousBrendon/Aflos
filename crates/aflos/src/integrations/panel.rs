@@ -170,13 +170,15 @@ fn settings<'a>(state: &'a App, entry: &'a Entry, live: &'a Live) -> Option<Elem
             SettingKind::Text { .. } => {
                 let typed = value.as_str().unwrap_or_default().to_owned();
                 let (id2, key2) = (id.clone(), key.clone());
+                let save = act(Act::Setting(id, key, typed.clone().into()));
                 let field = text_input("", &typed)
                     .on_input(move |t| act(Act::SettingDraft(id2.clone(), key2.clone(), t)))
-                    .on_submit(act(Act::Setting(id, key, typed.clone().into())))
+                    .on_submit(save.clone())
                     .padding([8, 10])
                     .size(13)
                     .style(ui::input_style(p, l));
-                ui::setting_line(label, help, field, p)
+                let save = ui::primary_button(ui::sans("Save", 13.0, Weight::Semibold, p.accent_text()), Some(save), p, l);
+                ui::setting_line(label, help, row![field, save].spacing(l.gap()).align_y(iced::Alignment::Center), p)
             }
         });
     }

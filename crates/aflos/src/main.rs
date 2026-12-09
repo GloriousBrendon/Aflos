@@ -269,6 +269,26 @@ impl Player {
     }
 }
 
+/// What's up over the shell. Opening one replaces the one before it.
+enum Overlay {
+    /// Someone's integration profile card: network, their id.
+    Card(Network, String),
+    PersonMenu(people::Person),
+    /// The full-screen image: shown media key, bigger copy's key.
+    Lightbox(String, Option<String>),
+    AddFriend(AddFriend),
+    JoinServer(JoinServer),
+    /// The "+" menu.
+    Create,
+    /// A command's options, a bot's form, a poll.
+    Form(FormState),
+    /// The Ctrl+K jump palette, and its query.
+    Jump(String),
+    NewChat(NewChat),
+    /// The forward picker: message web id, chat filter.
+    Forward(String, String),
+}
+
 struct Session {
     /// Matrix, while it's signed in; it's optional, like the other networks.
     client: Option<Arc<AflosClient>>,
@@ -276,9 +296,8 @@ struct Session {
     selected_room: Option<OwnedRoomId>,
     timeline: Vec<TimelineMessage>,
     message_draft: text_editor::Content,
-    status: Option<String>,
-    /// The status `StatusTick` last saw and since when; it goes after `STATUS_FOR`.
-    status_seen: Option<(String, std::time::Instant)>,
+    /// Short notes in the bottom-right corner, oldest first.
+    toasts: std::collections::VecDeque<Toast>,
     verification: Option<VerificationPrompt>,
     show_settings: bool,
     settings_page: SettingsPage,
@@ -329,8 +348,6 @@ struct Session {
     int_friends: Option<integrations::panes::Friends>,
     /// The open integration chat's `/` commands, once asked for.
     commands: Option<(Network, String, Vec<aflos_integration::SlashCommand>)>,
-    /// A form being filled in (a command's options, a bot's form).
-    form: Option<FormState>,
     /// A voice note being recorded for an integration chat: where it goes.
     recording: Option<(WebChat, aflos_core::Recorder)>,
     /// The open Aflos chat's pages: the newest and the older ones scrolled
@@ -359,22 +376,16 @@ struct Session {
     reacting: Option<String>,
     /// The message the next send replies to: (web id, quote).
     replying: Option<(String, aflos_core::Quote)>,
-    /// The forward picker, while open: (message web id, chat filter).
-    forwarding: Option<(String, String)>,
     /// Playing GIFs' frames, by media key (their first frame is in `images`).
     animations: HashMap<String, Animation>,
     /// The GIF clock, advanced by `MediaTick`.
     anim_ms: u64,
-    /// The full-screen image: (shown media key, bigger copy's key).
-    lightbox: Option<(String, Option<String>)>,
     /// Decoded voice notes (48 kHz mono), by media key.
     voice_pcm: HashMap<String, Arc<Vec<i16>>>,
     /// The voice note playing (or paused) in Aflos.
     player: Option<Player>,
     /// Voice note speed: 1, 1.5 or 2.
     voice_speed: f32,
-    /// The new chat picker, while open.
-    new_chat: Option<NewChat>,
     /// Archived chats are listed (under Home).
     show_archived: bool,
     /// The integration chat whose Delete is waiting for a yes.
@@ -396,26 +407,17 @@ struct Session {
     mesh_may_pin: bool,
     web_marks: HashMap<String, String>,
     editing: Option<String>,
-    /// The Ctrl+K jump palette's query, while it's open.
-    jump: Option<String>,
     /// Who's typing, per room.
     typing: HashMap<OwnedRoomId, Vec<String>>,
     /// Downloaded images by media key; `None` while loading.
     images: HashMap<String, Option<iced::widget::image::Handle>>,
-    /// The add-friend dialog, while it's open.
-    add_friend: Option<AddFriend>,
-    /// The join-a-Discord-server dialog, while it's open.
-    join_server: Option<JoinServer>,
-    /// The "+" menu is open.
-    create_menu: bool,
-    /// Whose person menu is open.
-    person_menu: Option<people::Person>,
     /// An integration chat's older pages (P3): the chat, the pages loaded so
     /// far, the latest it sent, the oldest id asked about, and whether
     /// there's more.
     int_history: integrations::chats::History,
-    /// Whose integration profile card is open (P2), and our note being typed.
-    card: Option<(Network, String)>,
+    /// The dialog, menu or picker up over the shell: one at a time.
+    overlay: Option<Overlay>,
+    /// Our note on the open profile card (P2), being typed.
     card_note: String,
     /// Avatar thumbnails by media key; `None` while loading.
     avatars: HashMap<String, Option<iced::widget::image::Handle>>,
@@ -603,14 +605,19 @@ struct BackupUi {
 }
 
 impl Session {
-    /// Closes every dialog drawn over the shell, before another opens: only
-    /// the first one set is drawn, so one left behind would hide the new one,
-    /// or surface later.
-    // ponytail: ten Options, not UI-POLISH §3.1's single Overlay slot (phase 3).
-    fn close_overlays(&mut self) {
-        (self.card, self.person_menu, self.lightbox) = (None, None, None);
-        (self.add_friend, self.join_server, self.create_menu) = (None, None, false);
-        (self.form, self.jump, self.new_chat, self.forwarding) = (None, None, None, None);
+    /// Puts up a toast. The same text again just restarts its clock.
+    fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        let text = text.into();
+        let at = std::time::Instant::now();
+        if let Some(last) = self.toasts.back_mut().filter(|t| t.text == text) {
+            (last.kind, last.at) = (kind, at);
+            return;
+        }
+        let id = self.toasts.back().map_or(0, |t| t.id + 1);
+        self.toasts.push_back(Toast { id, kind, text, at });
+        if self.toasts.len() > TOASTS {
+            self.toasts.pop_front();
+        }
     }
 
     fn new(client: Option<Arc<AflosClient>>) -> Self {
@@ -620,8 +627,7 @@ impl Session {
             selected_room: None,
             timeline: Vec::new(),
             message_draft: text_editor::Content::new(),
-            status: None,
-            status_seen: None,
+            toasts: std::collections::VecDeque::new(),
             verification: None,
             show_settings: false,
             settings_page: SettingsPage::Rice,
@@ -657,7 +663,6 @@ impl Session {
             recording: None,
             mesh_pages: mesh_dm::Pages::default(),
             commands: None,
-            form: None,
             int_friends: None,
             suggest_query: String::new(),
             suggestions: Vec::new(),
@@ -668,14 +673,11 @@ impl Session {
             hovered: None,
             reacting: None,
             replying: None,
-            forwarding: None,
             animations: HashMap::new(),
             anim_ms: 0,
-            lightbox: None,
             voice_pcm: HashMap::new(),
             player: None,
             voice_speed: 1.0,
-            new_chat: None,
             show_archived: false,
             confirm_delete: None,
             web_chat: None,
@@ -686,14 +688,9 @@ impl Session {
             mesh_may_pin: false,
             web_marks: HashMap::new(),
             editing: None,
-            jump: None,
             typing: HashMap::new(),
             images: HashMap::new(),
-            add_friend: None,
-            join_server: None,
-            create_menu: false,
-            person_menu: None,
-            card: None,
+            overlay: None,
             int_history: Default::default(),
             card_note: String::new(),
             avatars: HashMap::new(),
@@ -781,7 +778,7 @@ fn attach_files(session: &mut Session, read: Vec<Result<Attachment, String>>) ->
         }
     }
     if !refused.is_empty() {
-        session.status = Some(refused.join(" "));
+        session.toast(ToastKind::Warn, refused.join(" "));
     }
     attached
 }
@@ -832,7 +829,7 @@ fn drop_target(session: &Session) -> DropTarget {
 /// take files says so instead.
 fn attach(session: &mut Session, attachment: Attachment) {
     if let DropTarget::NoFiles(network) = drop_target(session) {
-        session.status = Some(format!("{network} chats can't take files in Aflos yet, so nothing was attached."));
+        session.toast(ToastKind::Warn, format!("{network} chats can't take files in Aflos yet, so nothing was attached."));
         return;
     }
     if session.pending_attachment.is_none() {
@@ -1022,7 +1019,7 @@ fn play_voice(session: &mut Session, key: String, from: usize) -> Task<Message> 
             let playing = Playing { _stream: stream, left, queued: source.len() - start, from, speed };
             session.player = Some(Player { key, position: from, out: Some(playing), loading: false });
         }
-        Err(err) => session.status = Some(format!("Couldn't play it: {err}")),
+        Err(err) => session.toast(ToastKind::Error, format!("Couldn't play it: {err}")),
     }
     Task::none()
 }
@@ -1032,8 +1029,36 @@ fn stretched_key(key: &str, speed: f32) -> String {
     format!("{key}@{speed}")
 }
 
-/// How long a status line ("Forwarded.", "Copied.", an error) stays up.
-const STATUS_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+/// What a toast is about: its colour, icon and how long it stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Ok,
+    Warn,
+    Error,
+}
+
+impl ToastKind {
+    /// How long it stays up. An error also goes when it's clicked.
+    fn lasts(self) -> std::time::Duration {
+        std::time::Duration::from_millis(match self {
+            ToastKind::Info | ToastKind::Ok => 3500,
+            ToastKind::Warn => 6000,
+            ToastKind::Error => 12000,
+        })
+    }
+}
+
+/// A note in the corner: "Copied.", "Forwarding…", an error.
+struct Toast {
+    id: u64,
+    kind: ToastKind,
+    text: String,
+    at: std::time::Instant,
+}
+
+/// The most toasts up at once; a new one pushes the oldest out.
+const TOASTS: usize = 3;
 
 /// How often `MediaTick` fires (a GIF frame is ~83 ms).
 const MEDIA_TICK_MS: u64 = 80;
@@ -1574,8 +1599,10 @@ enum Message {
     VoiceStretched { key: String, speed: f32, samples: Arc<Vec<i16>>, from: usize },
     /// Advances GIFs and the voice player's progress.
     MediaTick,
-    /// Clears a status line that's been up for `STATUS_FOR`.
+    /// Takes down toasts that have been up long enough.
     StatusTick,
+    /// A toast was clicked: take it down.
+    DismissToast(u64),
     /// Show an image full screen: (its media key, a bigger copy's key).
     OpenImage(String, Option<String>),
     CloseLightbox,
@@ -1900,6 +1927,17 @@ fn front_form(state: &App) -> Option<(&'static str, &'static str)> {
 fn step(state: &mut App, message: Message) -> Task<Message> {
     let task = handle(state, message);
     sync_ringer(state);
+    // A quiet "Saved." for a settings change; repeats only restart its clock.
+    let saved = SAVED.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if let Screen::LoggedIn(session) = &mut state.screen
+        && session.show_settings
+    {
+        match saved {
+            1 => session.toast(ToastKind::Ok, "Saved."),
+            2 => session.toast(ToastKind::Error, "Couldn't save your settings."),
+            _ => {}
+        }
+    }
     task
 }
 
@@ -1978,9 +2016,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::MeshSendWith(chat, text, reply_to, embed) => {
-            if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = None;
-            }
             if let Some(node) = &state.mesh.node {
                 let json = embed.map(|e| e.json());
                 mesh_spaces::send_with(node, &state.mesh.spaces, &chat.id, &text, reply_to.as_deref(), json.as_deref());
@@ -2086,7 +2121,6 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.members.clear();
             // Side panes belong to the chat that was open (none is a Matrix room's).
             (session.pins, session.search, session.threads) = (None, None, None);
-            session.status = None;
             session.show_settings = false;
             // An invite can't be read until it's accepted (the server says 403).
             if is_invite(session, &room_id) {
@@ -2124,7 +2158,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         }
                         return Task::batch(tasks);
                     }
-                    Err(err) => session.status = Some(format!("Failed to load messages: {err}")),
+                    Err(err) => session.toast(ToastKind::Error, format!("Failed to load messages: {err}")),
                 }
             }
             Task::none()
@@ -2183,7 +2217,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen
                 && let Err(err) = result
             {
-                session.status = Some(format!("Reaction failed: {err}"));
+                session.toast(ToastKind::Error, format!("Reaction failed: {err}"));
             }
             Task::none()
         }
@@ -2230,7 +2264,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         .is_some_and(|p| p.flow_id == flow_id)
                     {
                         session.verification = None;
-                        session.status = Some("Device verified successfully.".to_string());
+                        session.toast(ToastKind::Ok, "Device verified successfully.");
                     }
                     Task::none()
                 }
@@ -2241,7 +2275,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         .is_some_and(|p| p.flow_id == flow_id)
                     {
                         session.verification = None;
-                        session.status = Some(format!("Verification cancelled: {reason}"));
+                        session.toast(ToastKind::Warn, format!("Verification cancelled: {reason}"));
                     }
                     Task::none()
                 }
@@ -2291,7 +2325,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 AflosUpdate::CallEnded { call_id, reason } => {
                     if session.call.as_ref().is_some_and(|c| c.call_id == call_id) {
                         session.call = None;
-                        session.status = Some(format!("Call ended: {reason}"));
+                        session.toast(ToastKind::Warn, format!("Call ended: {reason}"));
                     }
                     Task::none()
                 }
@@ -2347,11 +2381,11 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             match drop_target(session) {
                 DropTarget::Chat(_) => Task::perform(async move { read_attachment(&path) }, Message::AttachmentRead),
                 DropTarget::NoFiles(network) => {
-                    session.status = Some(format!("{network} chats can't take files in Aflos yet, so nothing was sent."));
+                    session.toast(ToastKind::Warn, format!("{network} chats can't take files in Aflos yet, so nothing was sent."));
                     Task::none()
                 }
                 DropTarget::Nowhere => {
-                    session.status = Some("Open a chat first, then drop files on it.".to_string());
+                    session.toast(ToastKind::Warn, "Open a chat first, then drop files on it.");
                     Task::none()
                 }
             }
@@ -2518,16 +2552,16 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     let device = (session.selected_input != DEFAULT_DEVICE).then(|| session.selected_input.clone());
                     match aflos_core::Recorder::start(device) {
                         Ok(rec) => session.recording = Some((chat, rec)),
-                        Err(err) => session.status = Some(format!("Couldn't record: {err}")),
+                        Err(err) => session.toast(ToastKind::Error, format!("Couldn't record: {err}")),
                     }
                 }
                 Some((chat, rec)) if chat.network == Network::Mesh => match (rec.finish(), &state.mesh.node) {
                     (Ok(note), Some(node)) => match mesh_dm::voice_file(&note) {
                         Ok(path) => mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), None, Some(&mesh_dm::voice_kind(&note))),
-                        Err(err) => session.status = Some(format!("Couldn't send the voice note: {err}")),
+                        Err(err) => session.toast(ToastKind::Error, format!("Couldn't send the voice note: {err}")),
                     },
-                    (Ok(_), None) => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
-                    (Err(err), _) => session.status = Some(format!("Voice note not sent: {err}")),
+                    (Ok(_), None) => session.toast(ToastKind::Warn, "Aflos isn't running, so this can't be sent."),
+                    (Err(err), _) => session.toast(ToastKind::Error, format!("Voice note not sent: {err}")),
                 },
                 Some((chat, rec)) => {
                     let dir = state.integrations.by_network(chat.network).map(|(e, _)| integrations::dir(&e.id).join("files"));
@@ -2540,11 +2574,11 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                                     let send = aflos_integration::Cmd::SendVoice { chat: chat.id, path, duration_ms: note.duration_ms, waveform: note.waveform };
                                     state.integrations.send(chat.network, send);
                                 }
-                                Err(err) => session.status = Some(format!("Couldn't send the voice note: {err}")),
+                                Err(err) => session.toast(ToastKind::Error, format!("Couldn't send the voice note: {err}")),
                             }
                         }
-                        (Ok(_), None) => session.status = Some(format!("{} can't take files.", chat.network.spec().name)),
-                        (Err(err), _) => session.status = Some(format!("Voice note not sent: {err}")),
+                        (Ok(_), None) => session.toast(ToastKind::Warn, format!("{} can't take files.", chat.network.spec().name)),
+                        (Err(err), _) => session.toast(ToastKind::Error, format!("Voice note not sent: {err}")),
                     }
                 }
             }
@@ -2566,15 +2600,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 state.integrations.send(*network, aflos_integration::Cmd::RunCommand { chat: chat.clone(), command: id, options: Vec::new() });
             } else {
                 let form = FormState::for_command(*network, chat.clone(), command);
-                session.close_overlays();
-                session.form = Some(form);
+                session.overlay = Some(Overlay::Form(form));
             }
             session.message_draft = text_editor::Content::new();
             Task::none()
         }
         Message::FormValue(i, value) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(form) = &mut session.form
+                && let Some(Overlay::Form(form)) = &mut session.overlay
                 && let Some(v) = form.values.get_mut(i)
             {
                 *v = value;
@@ -2583,7 +2616,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::FormSubmit => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(form) = session.form.take()
+                && let Some(Overlay::Form(form)) = session.overlay.take_if(|o| matches!(o, Overlay::Form(..)))
             {
                 let filled: Vec<(String, String)> = form.fields.iter().zip(&form.values).filter(|(_, v)| !v.trim().is_empty()).map(|(f, v)| (f.id.clone(), v.trim().to_string())).collect();
                 let send = match form.target {
@@ -2594,8 +2627,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         let options: Vec<String> = value("options").lines().map(str::trim).filter(|o| !o.is_empty()).map(str::to_owned).collect();
                         match &state.mesh.node {
                             Some(node) if options.len() >= 2 => mesh_spaces::poll(node, &chat, &value("question"), value("multi") == "yes", &options),
-                            Some(_) => session.status = Some("A poll needs at least two options, one per line.".to_string()),
-                            None => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
+                            Some(_) => session.toast(ToastKind::Warn, "A poll needs at least two options, one per line."),
+                            None => session.toast(ToastKind::Warn, "Aflos isn't running, so this can't be sent."),
                         }
                         return Task::none();
                     }
@@ -2606,7 +2639,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::FormClose => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.form = None;
+                session.overlay.take_if(|o| matches!(o, Overlay::Form(..)));
             }
             Task::none()
         }
@@ -2653,8 +2686,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 multi.choices = ["no", "yes"].map(|v| aflos_integration::Choice { value: v.into(), label: v.into(), description: String::new() }).to_vec();
                 multi.value = "no".into();
                 let fields = vec![field("question", "Question", "short", true), field("options", "Options, one per line (2 to 10)", "paragraph", true), multi];
-                session.close_overlays();
-                session.form = Some(FormState::new(Network::Mesh, FormFor::MeshPoll(chat.id), "New poll".into(), fields));
+                session.overlay = Some(Overlay::Form(FormState::new(Network::Mesh, FormFor::MeshPoll(chat.id), "New poll".into(), fields)));
             }
             Task::none()
         }
@@ -2812,8 +2844,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     mesh_spaces::send_file(node, &chat.id, &path.to_string_lossy(), Some(&preview.to_string_lossy()), Some("sticker"));
                     session.emoji_open = false;
                 }
-                (None, _) => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
-                (_, Err(err)) => session.status = Some(format!("Couldn't send that sticker: {err}")),
+                (None, _) => session.toast(ToastKind::Warn, "Aflos isn't running, so this can't be sent."),
+                (_, Err(err)) => session.toast(ToastKind::Error, format!("Couldn't send that sticker: {err}")),
             }
             Task::none()
         }
@@ -2831,7 +2863,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 match mesh_dm::add_sticker(&path) {
                     Ok(()) => session.mesh_stickers = mesh_dm::stickers(),
-                    Err(err) => session.status = Some(format!("Couldn't add that sticker: {err}")),
+                    Err(err) => session.toast(ToastKind::Error, format!("Couldn't add that sticker: {err}")),
                 }
             }
             Task::none()
@@ -2855,7 +2887,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::AttachmentRead(Ok(attachment)) => update(state, Message::AttachmentPicked(Some(attachment))),
         Message::AttachmentRead(Err(why)) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = Some(why);
+                session.toast(ToastKind::Error, why);
             }
             Task::none()
         }
@@ -2915,7 +2947,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                             return update(state, Message::SendMessage);
                         }
                     }
-                    Err(err) => session.status = Some(format!("Couldn't send the file: {err}")),
+                    Err(err) => session.toast(ToastKind::Error, format!("Couldn't send the file: {err}")),
                 }
             }
             focus_composer()
@@ -2942,11 +2974,10 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             Task::batch([send_message(state), focus_composer()])
         }
         Message::MessageSent(result) => {
-            if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = match result {
-                    Ok(()) => None,
-                    Err(err) => Some(format!("Failed to send: {err}")),
-                };
+            if let Screen::LoggedIn(session) = &mut state.screen
+                && let Err(err) = result
+            {
+                session.toast(ToastKind::Error, format!("Failed to send: {err}"));
             }
             Task::none()
         }
@@ -3023,7 +3054,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Err(err) = result
             {
                 session.verification = None;
-                session.status = Some(format!("Verification failed: {err}"));
+                session.toast(ToastKind::Error, format!("Verification failed: {err}"));
             }
             Task::none()
         }
@@ -3173,14 +3204,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::Keys(msg) => hotkeys::update(state, msg),
         Message::OpenCreate => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.close_overlays();
-                session.create_menu = true;
+                session.overlay = Some(Overlay::Create);
             }
             Task::none()
         }
         Message::Create(then) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.create_menu = false;
+                session.overlay.take_if(|o| matches!(o, Overlay::Create));
             }
             Task::batch(
                 then.into_iter()
@@ -3192,16 +3222,15 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            session.close_overlays();
-            session.join_server = Some(JoinServer {
+            session.overlay = Some(Overlay::JoinServer(JoinServer {
                 network,
                 ..JoinServer::default()
-            });
+            }));
             iced::widget::operation::focus(iced::widget::Id::new(INVITE_INPUT))
         }
         Message::JoinServerLink(link) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.join_server
+                && let Some(Overlay::JoinServer(dialog)) = &mut session.overlay
             {
                 dialog.link = link;
             }
@@ -3209,7 +3238,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::JoinServerSubmit => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.join_server
+                && let Some(Overlay::JoinServer(dialog)) = &mut session.overlay
                 && !dialog.busy
                 && !dialog.link.trim().is_empty()
             {
@@ -3266,7 +3295,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let path = path.to_string_lossy().into_owned();
             if let Err(err) = sounds::decode(&path) {
                 if let Screen::LoggedIn(session) = &mut state.screen {
-                    session.status = Some(format!("Can't use that sound: {err}"));
+                    session.toast(ToastKind::Warn, format!("Can't use that sound: {err}"));
                 }
                 return Task::none();
             }
@@ -3351,10 +3380,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                             "Secure Backup was enabled automatically. Open Settings to view and save your recovery key."
                                 .to_string(),
                         );
-                        session.status = Some(
-                            "Secure Backup enabled — open Settings to save your recovery key."
-                                .to_string(),
-                        );
+                        session.toast(ToastKind::Ok, "Secure Backup enabled — open Settings to save your recovery key."
+                                .to_string(),);
                     }
                     Ok(None) => {
                         session.backup.status = session.client.as_ref().map(|c| c.backup_status());
@@ -3385,7 +3412,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Err(err) = result
             {
                 session.call = None;
-                session.status = Some(format!("Call failed: {err}"));
+                session.toast(ToastKind::Error, format!("Call failed: {err}"));
             }
             Task::none()
         }
@@ -3398,7 +3425,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     theme::DiscordVoice::Command(cmd) => (cmd, run_command(cmd)),
                 };
                 if let Err(err) = result {
-                    session.status = Some(format!("Could not open {what}: {err}"));
+                    session.toast(ToastKind::Error, format!("Could not open {what}: {err}"));
                 }
             }
             Task::none()
@@ -3586,24 +3613,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return update(state, back);
             }
             if let Screen::LoggedIn(session) = &mut state.screen {
-                // The dialog that's drawn goes first, so this follows session_view's order.
-                let overlay = session.card.is_some()
-                    || session.person_menu.is_some()
-                    || session.lightbox.is_some()
-                    || session.add_friend.is_some()
-                    || session.join_server.is_some()
-                    || session.create_menu
-                    || session.form.is_some()
-                    || session.jump.is_some()
-                    || session.new_chat.is_some()
-                    || session.forwarding.is_some();
-                if mesh_spaces::close_form(&mut state.mesh)
+                // The dialog up over everything goes first.
+                if session.overlay.take().is_some()
+                    || mesh_spaces::close_form(&mut state.mesh)
                     || mesh_ui::close_dialog(&mut state.mesh)
                     || profile_ui::close_dialog(&mut state.mesh.profile)
                 {
-                } else if overlay {
-                    // At most one is set (close_overlays runs on every open).
-                    session.close_overlays();
                 } else if session.confirm_delete.is_some() {
                     session.confirm_delete = None;
                 } else if session.reacting.is_some() {
@@ -3693,7 +3708,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             if !clients.open(&channel) {
                 let name = channel.network.spec().name;
-                session.status = Some(format!("{name} isn't running."));
+                session.toast(ToastKind::Warn, format!("{name} isn't running."));
             }
             session.selected_room = None;
             session.int_friends = None;
@@ -3740,7 +3755,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Err(err) = accounts::start_link(state, network)
                 && let Screen::LoggedIn(session) = &mut state.screen
             {
-                session.status = Some(format!("Couldn't open {}: {err}", network.spec().name));
+                session.toast(ToastKind::Error, format!("Couldn't open {}: {err}", network.spec().name));
             }
             Task::none()
         }
@@ -3790,15 +3805,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::OpenJump => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.close_overlays();
-                session.jump = Some(String::new());
+                session.overlay = Some(Overlay::Jump(String::new()));
                 return iced::widget::operation::focus(iced::widget::Id::new(JUMP_INPUT));
             }
             Task::none()
         }
         Message::JumpInput(query) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.jump = Some(query);
+                session.overlay = Some(Overlay::Jump(query));
             }
             Task::none()
         }
@@ -3813,7 +3827,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::JumpPick(go) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.jump = None;
+                session.overlay.take_if(|o| matches!(o, Overlay::Jump(..)));
             }
             update(state, *go)
         }
@@ -3821,7 +3835,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            session.jump = None;
+            session.overlay.take_if(|o| matches!(o, Overlay::Jump(..)));
             session.active_mesh_space = None;
             session.active_section = None;
             if session.groups.iter().any(|g| g.id() == Some(&room_id)) {
@@ -3925,13 +3939,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 &state.extras,
             );
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = Some("theme.toml copied to the clipboard.".to_string());
+                session.toast(ToastKind::Ok, "theme.toml copied to the clipboard.");
             }
             iced::clipboard::write(toml)
         }
         Message::CopyText(body) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = Some("Copied.".to_string());
+                session.toast(ToastKind::Ok, "Copied.");
             }
             iced::clipboard::write(body)
         }
@@ -4143,15 +4157,13 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::StatusTick => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                match (&session.status, &session.status_seen) {
-                    (Some(now), Some((seen, at))) if now == seen => {
-                        if at.elapsed() >= STATUS_FOR {
-                            (session.status, session.status_seen) = (None, None);
-                        }
-                    }
-                    (Some(now), _) => session.status_seen = Some((now.clone(), std::time::Instant::now())),
-                    (None, _) => session.status_seen = None,
-                }
+                session.toasts.retain(|t| t.at.elapsed() < t.kind.lasts());
+            }
+            Task::none()
+        }
+        Message::DismissToast(id) => {
+            if let Screen::LoggedIn(session) = &mut state.screen {
+                session.toasts.retain(|t| t.id != id);
             }
             Task::none()
         }
@@ -4178,13 +4190,12 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             {
                 clients!(state).fetch_media(full);
             }
-            session.close_overlays();
-            session.lightbox = Some((key, full));
+            session.overlay = Some(Overlay::Lightbox(key, full));
             Task::none()
         }
         Message::CloseLightbox => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.lightbox = None;
+                session.overlay.take_if(|o| matches!(o, Overlay::Lightbox(..)));
             }
             Task::none()
         }
@@ -4196,17 +4207,16 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::NewChatOpen(network) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.close_overlays();
-                session.new_chat = Some(NewChat {
+                session.overlay = Some(Overlay::NewChat(NewChat {
                     network,
                     ..NewChat::default()
-                });
+                }));
             }
             iced::widget::operation::focus(iced::widget::Id::new(NEW_CHAT_INPUT))
         }
         Message::NewChatQuery(query) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(picker) = &mut session.new_chat
+                && let Some(Overlay::NewChat(picker)) = &mut session.overlay
             {
                 let search = aflos_integration::Cmd::Search {
                     query: query.clone(),
@@ -4219,7 +4229,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::NewChatStart(who) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(picker) = &mut session.new_chat
+                && let Some(Overlay::NewChat(picker)) = &mut session.overlay
             {
                 let start = aflos_integration::Cmd::StartChat { who };
                 match state.integrations.send(picker.network, start) {
@@ -4245,7 +4255,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     archived: archive,
                 };
                 state.integrations.send(network, cmd);
-                session.status = Some(if archive { "Archiving…" } else { "Unarchiving…" }.to_string());
+                session.toast(ToastKind::Info, if archive { "Archiving…" } else { "Unarchiving…" }.to_string());
             }
             Task::none()
         }
@@ -4277,20 +4287,18 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                     session.web_chat = None;
                     session.timeline.clear();
                 }
-                session.status = None;
             }
             Task::none()
         }
         Message::ForwardStart(id) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.close_overlays();
-                session.forwarding = Some((id, String::new()));
+                session.overlay = Some(Overlay::Forward(id, String::new()));
             }
             iced::widget::operation::focus(iced::widget::Id::new(FORWARD_INPUT))
         }
         Message::ForwardQuery(query) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some((_, filter)) = &mut session.forwarding
+                && let Some(Overlay::Forward(_, filter)) = &mut session.overlay
             {
                 *filter = query;
             }
@@ -4298,7 +4306,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::ForwardTo(chat_id) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some((id, _)) = session.forwarding.take()
+                && let Some(Overlay::Forward(id, _)) = session.overlay.take_if(|o| matches!(o, Overlay::Forward(..)))
             {
                 if let Some(network) = session
                     .web_chat
@@ -4313,11 +4321,11 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                             to: chat_id,
                         },
                     );
-                    session.status = Some("Forwarding…".to_string());
+                    session.toast(ToastKind::Info, "Forwarding…");
                     return Task::none();
                 }
                 let _ = (id, chat_id);
-                session.status = Some("That chat can't forward messages.".to_string());
+                session.toast(ToastKind::Warn, "That chat can't forward messages.");
             }
             Task::none()
         }
@@ -4330,7 +4338,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             // its folder by `mesh_dm` (never run).
             clients!(state).fetch_media(&url);
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.status = Some("Opening…".to_string());
+                session.toast(ToastKind::Info, "Opening…");
             }
             Task::none()
         }
@@ -4364,7 +4372,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             }
             session.selected_room = None;
             session.show_settings = false;
-            session.add_friend = None;
+            session.overlay.take_if(|o| matches!(o, Overlay::AddFriend(..)));
             (session.active_space, session.active_mesh_space) = (None, None);
             session.active_section = None;
             session.focused = Pane::Chat;
@@ -4377,8 +4385,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            session.close_overlays();
-            session.add_friend = Some(AddFriend::default());
+            session.overlay = Some(Overlay::AddFriend(AddFriend::default()));
             Task::batch([
                 load_pending(session.client.clone()),
                 iced::widget::operation::focus(iced::widget::Id::new(FRIEND_INPUT)),
@@ -4386,7 +4393,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::FriendMode(mode) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.add_friend
+                && let Some(Overlay::AddFriend(dialog)) = &mut session.overlay
             {
                 dialog.mode = mode;
             }
@@ -4397,7 +4404,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return Task::none();
             };
             let server = my_server(session);
-            let Some(dialog) = &mut session.add_friend else {
+            let Some(Overlay::AddFriend(dialog)) = &mut session.overlay else {
                 return Task::none();
             };
             dialog.query = query;
@@ -4420,7 +4427,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::FriendProfile(id, name) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.add_friend
+                && let Some(Overlay::AddFriend(dialog)) = &mut session.overlay
             {
                 dialog.profile = Some((id, name));
             }
@@ -4431,7 +4438,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return Task::none();
             };
             let server = my_server(session);
-            let Some(dialog) = &mut session.add_friend else {
+            let Some(Overlay::AddFriend(dialog)) = &mut session.overlay else {
                 return Task::none();
             };
             // Only Matrix can be sent; Discord requests aren't possible through the bridge.
@@ -4455,14 +4462,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            let Some(dialog) = &mut session.add_friend else {
+            let Some(Overlay::AddFriend(dialog)) = &mut session.overlay else {
                 return Task::none();
             };
             dialog.busy = false;
             match result {
                 // Straight into the new (or existing) DM.
                 Ok(room_id) => {
-                    session.add_friend = None;
+                    session.overlay.take_if(|o| matches!(o, Overlay::AddFriend(..)));
                     session.active_space = None;
                     session.active_mesh_space = None;
                     session.active_section = None;
@@ -4480,7 +4487,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::PendingLoaded(pending) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.add_friend
+                && let Some(Overlay::AddFriend(dialog)) = &mut session.overlay
             {
                 dialog.pending = pending;
             }
@@ -4499,12 +4506,14 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            match &mut session.add_friend {
-                Some(dialog) => {
+            match &mut session.overlay {
+                Some(Overlay::AddFriend(dialog)) => {
                     dialog.note = result.err().map(|err| (format!("That didn't work: {err}"), true));
                 }
-                None => {
-                    session.status = result.err().map(|err| format!("That didn't work: {err}"));
+                _ => {
+                    if let Err(err) = result {
+                        session.toast(ToastKind::Error, format!("That didn't work: {err}"));
+                    }
                 }
             }
             let Some(client) = session.client.clone() else { return Task::none() };
@@ -4558,10 +4567,20 @@ where
 /// Saves a config change, logging (not surfacing) a failure: the setting
 /// still applies for this run.
 fn persist(change: impl FnOnce(&mut theme::Config)) {
-    if let Err(err) = theme::update_config(&config_path(), change) {
+    let saved = theme::update_config(&config_path(), change);
+    if let Err(err) = &saved {
         tracing::warn!("failed to save config: {err}");
     }
+    self::saved(saved.is_ok());
 }
+
+/// Notes a settings save for `step`'s "Saved." toast.
+pub(crate) fn saved(ok: bool) {
+    SAVED.store(if ok { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the last `persist` did, for `step`'s toast: 0 nothing, 1 saved, 2 failed.
+static SAVED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Changes one theme.toml color and restyles from the saved file.
 fn set_color(state: &mut App, key: &str, hex: Option<String>) {
@@ -4617,8 +4636,8 @@ fn subscription(state: &App) -> Subscription<Message> {
         } else {
             Subscription::none()
         },
-        // The status line's timeout, only while one is up.
-        if matches!(&state.screen, Screen::LoggedIn(s) if s.status.is_some()) {
+        // Toasts' timeouts, only while one is up.
+        if matches!(&state.screen, Screen::LoggedIn(s) if !s.toasts.is_empty()) {
             iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::StatusTick)
         } else {
             Subscription::none()
@@ -4701,9 +4720,10 @@ fn send_message(state: &mut App) -> Task<Message> {
                 return Task::none();
             }
             let caption = draft(session);
-            match &session.web_chat {
+            // A clone: the arms put up toasts on the session.
+            match session.web_chat.clone() {
                 Some(chat) if chat.network == Network::Discord => {
-                    session.status = Some("Sending files to Discord isn't ready yet — only WhatsApp and Matrix.".to_string());
+                    session.toast(ToastKind::Warn, "Sending files to Discord isn't ready yet — only WhatsApp and Matrix.");
                     let _ = chat;
                 }
                 Some(chat) if matches!(chat.network, Network::Integration(_)) => {
@@ -4725,18 +4745,18 @@ fn send_message(state: &mut App) -> Task<Message> {
                                     preview.as_deref().map(|p| p.to_string_lossy()).as_deref(),
                                     None,
                                 ),
-                                Err(err) => session.status = Some(format!("Couldn't send {}: {err}", more.filename)),
+                                Err(err) => session.toast(ToastKind::Error, format!("Couldn't send {}: {err}", more.filename)),
                             }
                         }
                         session.pending_attachment = None;
                         session.message_draft = text_editor::Content::new();
                     }
-                    (None, _) => session.status = Some("Aflos isn't running, so this can't be sent.".to_string()),
-                    (_, Err(err)) => session.status = Some(format!("Couldn't send the file: {err}")),
+                    (None, _) => session.toast(ToastKind::Warn, "Aflos isn't running, so this can't be sent."),
+                    (_, Err(err)) => session.toast(ToastKind::Error, format!("Couldn't send the file: {err}")),
                 },
                 _ => {
                     let Some(room_id) = session.selected_room.clone() else {
-                        session.status = Some("Pick a chat first.".to_string());
+                        session.toast(ToastKind::Warn, "Pick a chat first.");
                         return Task::none();
                     };
                     let Some(client) = session.client.clone() else { return Task::none() };
@@ -4787,7 +4807,7 @@ fn send_message(state: &mut App) -> Task<Message> {
         {
             let reply_to = session.replying.take().map(|(id, _)| id);
             session.message_draft = text_editor::Content::new();
-            session.status = Some("Getting the link's preview…".to_string());
+            session.toast(ToastKind::Info, "Getting the link's preview…");
             return Task::perform(link_preview::fetch(url), move |embed| Message::MeshSendWith(chat.clone(), body.clone(), reply_to.clone(), embed));
         }
         if let Some(chat) = &session.web_chat {
@@ -4796,7 +4816,7 @@ fn send_message(state: &mut App) -> Task<Message> {
                 session.message_draft = text_editor::Content::new();
                 session.replying = None;
             } else {
-                session.status = Some("That chat's client isn't running, so this can't be sent.".to_string());
+                session.toast(ToastKind::Warn, "That chat's client isn't running, so this can't be sent.");
             }
             return Task::none();
         }
@@ -4820,7 +4840,7 @@ fn media_moving(state: &App) -> bool {
     };
     let gif = |key: &str| session.animations.contains_key(key);
     session.player.as_ref().is_some_and(|pl| pl.out.is_some())
-        || session.lightbox.as_ref().is_some_and(|(key, _)| gif(key))
+        || matches!(&session.overlay, Some(Overlay::Lightbox(key, _)) if gif(key))
         || session.timeline.iter().any(|m| matches!(&m.kind, MessageKind::Image(info) if gif(&info.media.key())))
 }
 
@@ -4941,7 +4961,10 @@ struct JumpHit {
 /// Rooms, spaces, WhatsApp chats and groups, Discord DMs and servers whose
 /// name has the query in it; names starting with it first.
 fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
-    let query = session.jump.as_deref().unwrap_or_default().to_lowercase();
+    let query = match &session.overlay {
+        Some(Overlay::Jump(query)) => query.to_lowercase(),
+        _ => String::new(),
+    };
     let mut hits: Vec<JumpHit> = session
         .rooms
         .iter()
@@ -5018,6 +5041,7 @@ fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
     if !mesh_ui::open(state) {
         layers = layers.push(integrations::page::rescue(state));
     } else if let Some(id) = &state.integrations.crashed {
+        // These replace any session dialog: one scrim at a time.
         layers = layers.push(integrations::page::crash_dialog(state, id));
     } else if state.integrations.safe {
         layers = layers.push(integrations::page::safe_notice(state));
@@ -5027,7 +5051,20 @@ fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
     if state.drop_hover {
         layers = layers.push(drop_overlay(state));
     }
+    // Over everything, so they're seen in Settings, on Home, in a call and over dialogs.
+    if let Screen::LoggedIn(session) = &state.screen
+        && !session.toasts.is_empty()
+    {
+        layers = layers.push(toasts_view(&session.toasts, &state.palette, &state.layout));
+    }
     layers.into()
+}
+
+/// Whether an integration's crash, safe-mode or moved notice is up: it
+/// takes the place of any session dialog.
+fn root_dialog(state: &App) -> bool {
+    let i = &state.integrations;
+    mesh_ui::open(state) && (i.crashed.is_some() || i.safe || i.moved)
 }
 
 /// What files dragged over the window would do: "Drop to send to <chat>",
@@ -5043,7 +5080,7 @@ fn drop_overlay(state: &App) -> Element<'_, Message> {
         },
         Screen::Booting => ("Open Aflos first".to_string(), false),
     };
-    let (dim, edge) = (theme::alpha(p.background(), 0.82), if ok { p.accent() } else { p.warning() });
+    let (dim, edge) = (theme::alpha(p.background(), ui::SCRIM), if ok { p.accent() } else { p.warning() });
     container(
         container(ui::sans(line, 20.0, Weight::Semibold, if ok { p.text_bright() } else { p.warning() }))
             .padding([24, 32])
@@ -5123,68 +5160,58 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
-        let overlay: Option<Element<'a, Message>> = if let Some((network, who)) = &session.card {
-            Some(people::card(state, session, *network, who, p, l))
-        } else if let Some(who) = &session.person_menu {
-            Some(people::view(state, who, p, l))
-        } else if let Some((shown, full)) = &session.lightbox {
-            Some(lightbox_view(session, shown, full.as_deref(), p))
-        } else if let Some(dialog) = &session.add_friend {
-            Some(add_friend_view(session, dialog, p, l))
-        } else if let Some(dialog) = &session.join_server {
-            Some(join_server_view(dialog, true, p, l))
-        } else if session.create_menu {
-            Some(create_view(session, state, p, l))
-        } else if let Some(form) = &session.form {
-            Some(form_view(form, p, l))
-        } else if session.jump.is_some() {
-            Some(jump_palette(session, state, p, l))
-        } else if let Some(picker) = &session.new_chat {
-            Some(new_chat_picker(picker, p, l))
-        } else if let Some((_, query)) = &session.forwarding {
-            Some(forward_picker(query, forward_targets(session, state), p, l))
-        } else {
-            None
-        };
-        // Opaque: clicks, hover and the wheel stop at the dialog's scrim
-        // (a plain container lets them through to the shell under it).
+        let overlay: Option<Element<'a, Message>> = session.overlay.as_ref().filter(|_| !root_dialog(state)).map(|overlay| match overlay {
+            Overlay::Card(network, who) => people::card(state, session, *network, who, p, l),
+            Overlay::PersonMenu(who) => people::view(state, who, p, l),
+            Overlay::Lightbox(shown, full) => lightbox_view(session, shown, full.as_deref(), p, l),
+            Overlay::AddFriend(dialog) => add_friend_view(session, dialog, p, l),
+            Overlay::JoinServer(dialog) => join_server_view(dialog, true, p, l),
+            Overlay::Create => create_view(session, state, p, l),
+            Overlay::Form(form) => form_view(form, p, l),
+            Overlay::Jump(_) => jump_palette(session, state, p, l),
+            Overlay::NewChat(picker) => new_chat_picker(picker, p, l),
+            Overlay::Forward(_, query) => forward_picker(query, forward_targets(session, state), p, l),
+        });
         let mut layers = stack![shell];
         if let Some(o) = overlay {
-            layers = layers.push(iced::widget::opaque(o));
-        }
-        // Over everything, so it's seen in Settings, on Home and in a call.
-        if let Some(status) = &session.status {
-            layers = layers.push(status_chip(status, p, l));
+            layers = layers.push(o);
         }
         layers.into()
     })
     .into()
 }
 
-/// The status line, in the window's bottom-right corner, coloured by what
-/// it says: red for a failure, green for a success, else the accent.
-// ponytail: guessed from the wording; UI-POLISH §5's typed toast queue replaces it (phase 3).
-fn status_chip<'a>(status: &str, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
-    let lower = status.to_lowercase();
-    let failed = ["couldn't", "failed", "didn't", "isn't", "can't", "doesn't", "error", "not "]
-        .iter()
-        .any(|w| lower.contains(w));
-    let ok = ["copied", "verified", "saved", "done", "sent"].iter().any(|w| lower.contains(w));
-    let kind = if failed { p.danger() } else if ok { p.success() } else { p.accent() };
-    let (fill, radius) = (p.panel_dim(), l.control_radius());
-    let chip = container(
-        row![ui::swatch(kind, 3.0, 18.0, 1.5), ui::sans(status.to_owned(), 13.0, Weight::Normal, p.text_bright())]
-            .spacing(10)
+/// The toasts, stacked in the window's bottom-right corner. Not opaque:
+/// only a toast itself takes a click, which takes it down.
+fn toasts_view<'a>(toasts: &std::collections::VecDeque<Toast>, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let mut list = column![].spacing(l.gap()).align_x(iced::Alignment::End);
+    for toast in toasts {
+        let (kind, icon) = match toast.kind {
+            ToastKind::Info => (p.accent(), ui::Icon::Info),
+            ToastKind::Ok => (p.success(), ui::Icon::Check),
+            ToastKind::Warn => (p.warning(), ui::Icon::Alert),
+            ToastKind::Error => (p.danger(), ui::Icon::Close),
+        };
+        let (fill, edge, radius) = (p.panel_dim(), p.border_ctrl(), l.control_radius());
+        let chip = container(
+            row![
+                ui::swatch(kind, 3.0, 18.0, 1.5),
+                ui::icon(icon, ui::ICON_SM, kind),
+                ui::sans(toast.text.clone(), ui::T_MD, Weight::Normal, p.text_bright()),
+            ]
+            .spacing(l.gap())
             .align_y(iced::Alignment::Center),
-    )
-    .padding([8, 12])
-    .max_width(420)
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(radius).color(kind).width(1),
-        ..container::Style::default()
-    });
-    container(chip)
+        )
+        .padding([8, 12])
+        .max_width(ui::TIP_W * 1.5)
+        .style(move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(ui::HAIRLINE),
+            ..container::Style::default()
+        });
+        list = list.push(mouse_area(chip).on_press(Message::DismissToast(toast.id)));
+    }
+    container(list)
         .width(Length::Fill)
         .height(Length::Fill)
         .align_right(Length::Fill)
@@ -5195,7 +5222,10 @@ fn status_chip<'a>(status: &str, p: &theme::Palette, l: &theme::Layout) -> Eleme
 
 /// The Ctrl+K palette: type to filter rooms and spaces, Enter or click to jump.
 fn jump_palette<'a>(session: &'a Session, state: &'a App, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
-    let query = session.jump.as_deref().unwrap_or_default();
+    let query = match &session.overlay {
+        Some(Overlay::Jump(query)) => query.as_str(),
+        _ => "",
+    };
     let mut list = column![
         text_input("search people, chats, groups, servers…", query).style(ui::input_style(p, l))
             .id(iced::widget::Id::new(JUMP_INPUT))
@@ -5223,27 +5253,12 @@ fn jump_palette<'a>(session: &'a Session, state: &'a App, p: &theme::Palette, l:
     if empty {
         list = list.push(container(ui::mono("no match", 12.0, p.text_muted())).padding(8));
     }
-    let scrim = theme::alpha(p.background(), 0.6);
-    mouse_area(
-        container(iced::widget::opaque(
-            ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .padding(iced::Padding { top: 96.0, ..iced::Padding::ZERO })
-        .style(move |_| container::Style {
-            background: Some(scrim.into()),
-            ..container::Style::default()
-        }),
-    )
-    .on_press(Message::Escape)
-    .into()
+    ui::modal(list, theme::MODAL_MD, ui::Place::Top, Some(Message::Escape), true, p, l)
 }
 
 /// An image full screen: the bigger copy once it's in, the chat's meanwhile.
 /// Click anywhere or press Esc to close.
-fn lightbox_view<'a>(session: &'a Session, shown: &str, full: Option<&str>, p: &theme::Palette) -> Element<'a, Message> {
+fn lightbox_view<'a>(session: &'a Session, shown: &str, full: Option<&str>, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let big = full.and_then(|key| drawn_image(session, key));
     let still_loading = full.is_some() && big.is_none();
     let avatar = || session.avatars.get(shown)?.as_ref().map(|h| iced::widget::image(h.clone()));
@@ -5256,20 +5271,8 @@ fn lightbox_view<'a>(session: &'a Session, shown: &str, full: Option<&str>, p: &
         None => ui::mono("loading…", 12.0, p.text_muted()).into(),
     };
     let hint = if still_loading { "loading full size… · esc to close" } else { "esc to close" };
-    let scrim = theme::alpha(p.background(), 0.92);
-    mouse_area(
-        container(column![picture, ui::mono(hint, 11.0, p.text_muted())].spacing(8).align_x(iced::Alignment::Center))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding(32)
-            .center(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(scrim.into()),
-                ..container::Style::default()
-            }),
-    )
-    .on_press(Message::CloseLightbox)
-    .into()
+    let content = column![picture, ui::mono(hint, 11.0, p.text_muted())].spacing(8).align_x(iced::Alignment::Center);
+    ui::modal(content, f32::INFINITY, ui::Place::Full, Some(Message::CloseLightbox), true, p, l)
 }
 
 /// Whether the new-chat input is a phone number rather than a name.
@@ -5341,20 +5344,7 @@ fn new_chat_picker<'a>(picker: &'a NewChat, p: &theme::Palette, l: &theme::Layou
     } else if first_row && !picker.busy && picker.error.is_none() {
         list = list.push(container(ui::mono("no contact by that name", 12.0, p.text_muted())).padding(8));
     }
-    let scrim = theme::alpha(p.background(), 0.6);
-    mouse_area(
-        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .padding(iced::Padding { top: 96.0, ..iced::Padding::ZERO })
-            .style(move |_| container::Style {
-                background: Some(scrim.into()),
-                ..container::Style::default()
-            }),
-    )
-    .on_press(Message::Escape)
-    .into()
+    ui::modal(list, theme::MODAL_MD, ui::Place::Top, Some(Message::Escape), true, p, l)
 }
 
 /// Pick a WhatsApp chat to forward a message to; type to filter.
@@ -5394,20 +5384,7 @@ fn forward_picker<'a>(
     if matches.is_empty() {
         list = list.push(container(ui::mono("no match", 12.0, p.text_muted())).padding(8));
     }
-    let scrim = theme::alpha(p.background(), 0.6);
-    mouse_area(
-        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .padding(iced::Padding { top: 96.0, ..iced::Padding::ZERO })
-            .style(move |_| container::Style {
-                background: Some(scrim.into()),
-                ..container::Style::default()
-            }),
-    )
-    .on_press(Message::Escape)
-    .into()
+    ui::modal(list, theme::MODAL_MD, ui::Place::Top, Some(Message::Escape), true, p, l)
 }
 
 fn net_color(network: Network, p: &theme::Palette) -> iced::Color {
@@ -5750,7 +5727,7 @@ fn rail_view<'a>(
             rail_badge(folder, integrations::unread(live), p)
         });
     }
-    let add = iced::widget::tooltip(
+    let add = ui::tip(
         rail_tile(
             ui::icon(ui::Icon::Plus, 18.0, p.text_muted()),
             false,
@@ -5758,13 +5735,10 @@ fn rail_view<'a>(
             p,
             l,
         ),
-        container(
-            text("Create or join: a Space, a chat, a server")
-                .size(12)
-                .color(p.text()),
-        )
-        .padding([4, 8]),
+        "Create or join: a Space, a chat, a server",
         iced::widget::tooltip::Position::Right,
+        p,
+        l,
     );
     scrollable(
         column![home, ui::swatch(p.border(), 28.0, 2.0, 1.0), folders, add]
@@ -5879,17 +5853,19 @@ fn space_tile<'a>(
         (false, true) => tag.to_string(),
         (false, false) => String::new(),
     };
-    iced::widget::tooltip(
+    ui::tip_key(
         column![
             tile,
             ui::mono(key, 10.0, if active { p.text_bright() } else { p.text_muted() }),
         ]
         .spacing(2)
         .align_x(iced::Alignment::Center),
-        container(text(group.name().to_string()).size(12).color(p.text())).padding([4, 8]),
+        group.name().to_string(),
+        if index <= 9 { format!("Alt+{index}") } else { String::new() },
         iced::widget::tooltip::Position::Right,
+        p,
+        l,
     )
-    .into()
 }
 
 /// A 44×44 rail tile; the active one gets a `surface_alt` fill and an accent ring.
@@ -5952,19 +5928,11 @@ fn channel_pane<'a>(
     ]
     .align_y(iced::Alignment::Center);
     if !group.is_some_and(|g| g.space.is_some()) {
-        title = title.push(iced::widget::tooltip(
-            ui::icon_button(ui::Icon::Plus, Some(Message::OpenCreate), false, p, l),
-            container(text("New chat, Space or friend").size(12).color(p.text())).padding([4, 8]),
-            iced::widget::tooltip::Position::Bottom,
-        ));
+        title = title.push(ui::tip(ui::icon_button(ui::Icon::Plus, Some(Message::OpenCreate), false, p, l), "New chat, Space or friend", iced::widget::tooltip::Position::Bottom, p, l));
     }
     if session.discord_voice.is_some() {
         title = title.push(
-            iced::widget::tooltip(
-                ui::icon_button(ui::Icon::Headphones, Some(Message::OpenDiscordVoice), false, p, l),
-                container(text("Open Discord voice").size(12).color(p.text())).padding([4, 8]),
-                iced::widget::tooltip::Position::Bottom,
-            ),
+            ui::tip(ui::icon_button(ui::Icon::Headphones, Some(Message::OpenDiscordVoice), false, p, l), "Open Discord voice", iced::widget::tooltip::Position::Bottom, p, l),
         );
     }
     let subtitle = match group.filter(|g| g.space.is_some()) {
@@ -6204,17 +6172,21 @@ fn user_panel<'a>(
     };
 
     let mut controls = row![
-        ui::icon_button(
+        ui::icon_button_tip(
             if muted { ui::Icon::MicOff } else { ui::Icon::Mic },
             Some(Message::ToggleMute),
             muted,
+            if muted { "Unmute" } else { "Mute" },
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ),
-        ui::icon_button(
+        ui::icon_button_tip(
             if deafened { ui::Icon::HeadphoneOff } else { ui::Icon::Headphones },
             Some(Message::ToggleDeafen),
             deafened,
+            if deafened { "Undeafen" } else { "Deafen" },
+            iced::widget::tooltip::Position::Top,
             p,
             l,
         ),
@@ -6222,14 +6194,16 @@ fn user_panel<'a>(
     .spacing(2);
     if let Some((network, _)) = voice {
         let leave = Message::IntegrationCall(network, integrations::calls::CallAct::Leave);
-        controls = controls.push(ui::icon_button(ui::Icon::PhoneOff, Some(leave), true, p, l));
+        controls = controls.push(ui::icon_button_tip(ui::Icon::PhoneOff, Some(leave), true, "Leave the call", iced::widget::tooltip::Position::Top, p, l));
     } else if session.call.is_some() {
-        controls = controls.push(ui::icon_button(ui::Icon::PhoneOff, Some(Message::HangUp), true, p, l));
+        controls = controls.push(ui::icon_button_tip(ui::Icon::PhoneOff, Some(Message::HangUp), true, "Hang up", iced::widget::tooltip::Position::Top, p, l));
     }
-    controls = controls.push(ui::icon_button(
+    controls = controls.push(ui::icon_button_tip(
         ui::Icon::Settings,
         Some(Message::ToggleSettings),
         session.show_settings,
+        "Settings",
+        iced::widget::tooltip::Position::Top,
         p,
         l,
     ));
@@ -6264,13 +6238,15 @@ fn user_panel<'a>(
     .spacing(8)
     .align_y(iced::Alignment::Center);
     // Your picture and name open your profile's editor.
-    let me = iced::widget::tooltip(
+    let me = ui::tip(
         button(me)
             .on_press(Message::Profile(crate::profile_ui::Msg::Edit))
             .padding([2, 4])
             .style(flat_button_style(p, l)),
-        container(text("Edit your profile").size(12)).padding([4, 8]),
+        "Edit your profile",
         iced::widget::tooltip::Position::Top,
+        p,
+        l,
     );
     container(
         row![container(me).width(Length::Fill), controls]
@@ -6407,7 +6383,7 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         // An Aflos DM with a friend (not a group): the call button.
         if channel.dm && channel.network == Network::Mesh && state.mesh.call.is_none() {
             let call = Message::MeshCall(mesh_calls::Msg::Start(channel.id.clone()));
-            header = header.push(ui::icon_button(ui::Icon::Phone, Some(call), false, p, l));
+            header = header.push(ui::icon_button_tip(ui::Icon::Phone, Some(call), false, "Call", iced::widget::tooltip::Position::Bottom, p, l));
         }
         if channel.dm
             && let Some(calls) = integrations::calls::can_call(state, channel.network)
@@ -6419,18 +6395,22 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
                 };
                 Message::IntegrationCall(channel.network, a)
             };
-            header = header.push(ui::icon_button(
+            header = header.push(ui::icon_button_tip(
                 ui::Icon::Phone,
                 Some(start(false)),
                 false,
+                "Call",
+                iced::widget::tooltip::Position::Bottom,
                 p,
                 l,
             ));
             if calls.video {
-                header = header.push(ui::icon_button(
+                header = header.push(ui::icon_button_tip(
                     ui::Icon::Video,
                     Some(start(true)),
                     false,
+                    "Video call",
+                    iced::widget::tooltip::Position::Bottom,
                     p,
                     l,
                 ));
@@ -6454,7 +6434,7 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         match room.bridged.as_ref() {
             Some(_) => {}
             None if session.call.is_none() => {
-                header = header.push(ui::icon_button(ui::Icon::Phone, Some(Message::PlaceCall), false, p, l));
+                header = header.push(ui::icon_button_tip(ui::Icon::Phone, Some(Message::PlaceCall), false, "Call", iced::widget::tooltip::Position::Bottom, p, l));
             }
             None => {}
         }
@@ -6596,7 +6576,7 @@ fn composer<'a>(
             ..button::Style::default()
         });
     let mut field = row![
-        ui::icon_button(ui::Icon::Paperclip, Some(Message::PickAttachment), false, p, l),
+        ui::icon_button_tip(ui::Icon::Paperclip, Some(Message::PickAttachment), false, "Attach a file", iced::widget::tooltip::Position::Top, p, l),
         emoji_toggle,
         input,
     ]
@@ -6610,11 +6590,11 @@ fn composer<'a>(
     if session.recording.is_some() {
         field = field
             .push(ui::mono("● recording", 12.0, p.danger()))
-            .push(ui::icon_button(ui::Icon::Close, Some(Message::VoiceNoteCancel), false, p, l))
-            .push(ui::icon_button(ui::Icon::Send, Some(Message::VoiceNote), true, p, l));
+            .push(ui::icon_button_tip(ui::Icon::Close, Some(Message::VoiceNoteCancel), false, "Cancel recording", iced::widget::tooltip::Position::Top, p, l))
+            .push(ui::icon_button_tip(ui::Icon::Send, Some(Message::VoiceNote), true, "Send the voice note", iced::widget::tooltip::Position::Top, p, l));
     } else {
         if voice {
-            field = field.push(ui::icon_button(ui::Icon::Mic, Some(Message::VoiceNote), false, p, l));
+            field = field.push(ui::icon_button_tip(ui::Icon::Mic, Some(Message::VoiceNote), false, "Record a voice note", iced::widget::tooltip::Position::Top, p, l));
         }
         field = field.push(ui::primary_button(ui::icon(ui::Icon::Send, 16.0, p.accent_text()), Some(Message::SendMessage), p, l));
     }
@@ -6675,7 +6655,7 @@ fn composer<'a>(
         outer = outer.push(
             row![
                 ui::mono("Tip: copy files in your file manager and press Ctrl+V here.", 11.0, p.text_muted()).width(Length::Fill),
-                ui::icon_button(ui::Icon::Close, Some(Message::PasteTipDone), false, p, l),
+                ui::icon_button_tip(ui::Icon::Close, Some(Message::PasteTipDone), false, "Dismiss", iced::widget::tooltip::Position::Top, p, l),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -6698,7 +6678,7 @@ fn composer<'a>(
         }
         chip = chip.push(ui::mono(label, 12.0, p.text_bright()));
         if !session.sending_attachment {
-            chip = chip.push(ui::icon_button(ui::Icon::Close, Some(Message::ClearAttachment), false, p, l));
+            chip = chip.push(ui::icon_button_tip(ui::Icon::Close, Some(Message::ClearAttachment), false, "Remove the attachment", iced::widget::tooltip::Position::Top, p, l));
         }
         outer = outer.push(
             container(chip).padding([6, 10]).style(move |_| container::Style {
@@ -6713,7 +6693,7 @@ fn composer<'a>(
             container(
                 row![
                     ui::mono("editing your message · Enter saves", 11.0, p.accent()).width(Length::Fill),
-                    ui::icon_button(ui::Icon::Close, Some(Message::CancelReply), false, p, l),
+                    ui::icon_button_tip(ui::Icon::Close, Some(Message::CancelReply), false, "Cancel", iced::widget::tooltip::Position::Top, p, l),
                 ]
                 .align_y(iced::Alignment::Center),
             )
@@ -6735,7 +6715,7 @@ fn composer<'a>(
                     ]
                     .spacing(2)
                     .width(Length::Fill),
-                    ui::icon_button(ui::Icon::Close, Some(Message::CancelReply), false, p, l),
+                    ui::icon_button_tip(ui::Icon::Close, Some(Message::CancelReply), false, "Cancel", iced::widget::tooltip::Position::Top, p, l),
                 ]
                 .align_y(iced::Alignment::Center),
             )
@@ -6790,7 +6770,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
                 Some(image) => image.width(side).height(side).content_fit(iced::ContentFit::Contain).opacity(if x.usable { 1.0_f32 } else { 0.35 }).into(),
                 None => container(ui::mono(&x.name, ui::T_XS, p.text_muted())).width(side).height(side).into(),
             };
-            Element::from(iced::widget::tooltip(face, ui::mono(&x.name, 11.0, p.text()), iced::widget::tooltip::Position::Top))
+            ui::tip(face, &x.name, iced::widget::tooltip::Position::Top, p, l)
         };
         let mut section = None;
         let mut line = row![].spacing(2);
@@ -7298,7 +7278,7 @@ fn bubble_row<'a>(
             p,
             l,
         ))
-        .push(bubble_footer(message, session, time, p));
+        .push(bubble_footer(message, session, time, p, l));
     let bubble = container(inner)
         .padding([6, 10])
         .max_width(theme::BUBBLE_MAX)
@@ -7408,12 +7388,7 @@ fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: 
 
 /// A form over everything: a command's options or a bot's form.
 fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
-    let mut col = column![row![
-        ui::sans(&form.title, 16.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
-        ui::icon_button(ui::Icon::Close, Some(Message::FormClose), false, p, l),
-    ]
-    .align_y(iced::Alignment::Center)]
-    .spacing(10);
+    let mut col = column![ui::sans(&form.title, 16.0, Weight::Semibold, p.text_bright())].spacing(10);
     for (i, (field, value)) in form.fields.iter().zip(&form.values).enumerate() {
         let label = if field.required { format!("{} *", field.label) } else { field.label.clone() };
         col = col.push(ui::mono(label, 11.0, p.text_muted()));
@@ -7436,14 +7411,8 @@ fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) 
     }
     let ready = form.fields.iter().zip(&form.values).all(|(f, v)| !f.required || !v.trim().is_empty());
     col = col.push(ui::primary_button(ui::sans("Submit", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::FormSubmit), p, l));
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(ui::pane(scrollable(col.padding(16)).height(Length::Shrink), true, p, l, false).max_width(520)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .padding(iced::Padding { top: 96.0, ..iced::Padding::ZERO })
-        .style(move |_| container::Style { background: Some(scrim.into()), ..container::Style::default() })
-        .into()
+    // Holds typed input: only its ✕ or Esc closes it.
+    ui::modal(scrollable(col).height(Length::Shrink), theme::MODAL_MD, ui::Place::Center, Some(Message::FormClose), false, p, l)
 }
 
 /// A poll: each answer a button with its share of the votes, ours ticked;
@@ -7734,7 +7703,7 @@ fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a 
 /// A bubble's last line: the time, then its mark beside it. WhatsApp's ticks
 /// show as ✓ or ✓✓ (the accent once read, the word in a tooltip); an Aflos
 /// mark ("sending", "edited", "late") follows a dot.
-fn bubble_footer<'a>(message: &TimelineMessage, session: &Session, time: &str, p: &theme::Palette) -> Element<'a, Message> {
+fn bubble_footer<'a>(message: &TimelineMessage, session: &Session, time: &str, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mut line = row![ui::mono(time.to_string(), 10.0, p.text_muted())]
         .spacing(4)
         .align_y(iced::Alignment::Center);
@@ -7743,11 +7712,7 @@ fn bubble_footer<'a>(message: &TimelineMessage, session: &Session, time: &str, p
             Some((ticks, word)) if ticks.starts_with('✓') => {
                 let color = if word == "read" { p.accent() } else { p.text_muted() };
                 let ticks = if ticks.chars().count() > 1 { ui::Icon::CheckCheck } else { ui::Icon::Check };
-                line = line.push(iced::widget::tooltip(
-                    ui::icon(ticks, ui::T_MD, color),
-                    container(text(word.to_string()).size(12)).padding([4, 8]),
-                    iced::widget::tooltip::Position::Top,
-                ));
+                line = line.push(ui::tip(ui::icon(ticks, ui::T_MD, color), word.to_string(), iced::widget::tooltip::Position::Top, p, l));
             }
             _ => line = line.push(ui::mono(format!("· {mark}"), 10.0, p.text_muted())),
         }
@@ -7804,11 +7769,7 @@ fn message_actions<'a>(
     (p, l): (&'a theme::Palette, &theme::Layout),
 ) -> Element<'a, Message> {
     let action = |glyph: ui::Icon, tip: &'static str, press: Message| {
-        iced::widget::tooltip(
-            button(ui::icon(glyph, ui::ICON_SM, p.text())).on_press(press).padding([4, 7]).style(flat_button_style(p, l)),
-            container(text(tip).size(12)).padding([4, 8]),
-            iced::widget::tooltip::Position::Top,
-        )
+        ui::tip(button(ui::icon(glyph, ui::ICON_SM, p.text())).on_press(press).padding([4, 7]).style(flat_button_style(p, l)), tip, iced::widget::tooltip::Position::Top, p, l)
     };
     let (fill, edge) = (p.surface(), p.border_ctrl());
     let mut bar = row![].spacing(2);
@@ -9169,12 +9130,7 @@ fn filter_chip<'a>(
             border: iced::border::rounded(radius),
             ..button::Style::default()
         });
-    iced::widget::tooltip(
-        button,
-        container(text(label).size(12).color(p.text())).padding([4, 8]),
-        iced::widget::tooltip::Position::Bottom,
-    )
-    .into()
+    ui::tip(button, label, iced::widget::tooltip::Position::Bottom, p, l)
 }
 
 /// A tiny drawing of the shell in the current colors.
@@ -9754,7 +9710,6 @@ fn add_friend_view<'a>(
             ]
             .spacing(4)
             .width(Length::Fill),
-            ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l),
         ],
         modes,
         column![
@@ -9870,21 +9825,8 @@ fn add_friend_view<'a>(
     }
     col = col.push(scrollable(pending).height(Length::Fill));
 
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(
-        ui::pane(col.padding(24), true, p, l, false)
-            .max_width(theme::MODAL_LG)
-            .max_height(720),
-    ))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(scrim.into()),
-        ..container::Style::default()
-    })
-    .into()
+    // Holds a typed name: only its ✕ or Esc closes it.
+    ui::modal(col, theme::MODAL_LG, ui::Place::Center, Some(Message::Escape), false, p, l)
 }
 
 /// The join-a-Discord-server dialog's state.
@@ -10014,27 +9956,11 @@ fn create_view<'a>(
         ));
     }
     let col = column![
-        row![
-            ui::sans("Create or join", 20.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
-            ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l),
-        ]
-        .align_y(iced::Alignment::Center),
+        ui::sans("Create or join", 20.0, Weight::Semibold, p.text_bright()),
         list,
     ]
     .spacing(16);
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(
-        ui::pane(col.padding(24), true, p, l, false).max_width(theme::MODAL_SM),
-    ))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(scrim.into()),
-        ..container::Style::default()
-    })
-    .into()
+    ui::modal(col, theme::MODAL_SM, ui::Place::Center, Some(Message::Escape), true, p, l)
 }
 
 fn join_server_view<'a>(
@@ -10085,7 +10011,6 @@ fn join_server_view<'a>(
             ]
             .spacing(4)
             .width(Length::Fill),
-            ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l),
         ],
         column![ui::mono("INVITE LINK", 11.0, p.text_muted()), field].spacing(8),
     ]
@@ -10097,17 +10022,8 @@ fn join_server_view<'a>(
         col = col.push(ui::mono(note, 12.0, if *error { p.danger() } else { p.success() }));
     }
 
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(ui::pane(col.padding(24), true, p, l, false).max_width(theme::MODAL_MD)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(scrim.into()),
-            ..container::Style::default()
-        })
-        .into()
+    // Holds a typed invite: only its ✕ or Esc closes it.
+    ui::modal(col, theme::MODAL_MD, ui::Place::Center, Some(Message::Escape), false, p, l)
 }
 
 /// Secure Backup controls: status, set-up (shows the recovery key once), and
@@ -10354,25 +10270,25 @@ mod tests {
     #[test]
     fn more_on_a_card_shows_the_menu() {
         let mut app = app();
-        signed_in(&mut app).card = Some((Network::Integration(0), "u1".into()));
+        signed_in(&mut app).overlay = Some(Overlay::Card(Network::Integration(0), "u1".into()));
         let _ = update(&mut app, Message::People(people::Msg::Open(people::Person::Mesh("u1".into()))));
         let s = signed_in(&mut app);
-        assert!(s.card.is_none() && s.person_menu.is_some(), "the card made way for the menu");
+        assert!(matches!(s.overlay, Some(Overlay::PersonMenu(_))), "the card made way for the menu");
     }
 
     #[test]
     fn a_dialog_opening_closes_the_one_up_and_escape_closes_it() {
         let mut app = app();
-        signed_in(&mut app).lightbox = Some(("img".into(), None));
+        signed_in(&mut app).overlay = Some(Overlay::Lightbox("img".into(), None));
         let _ = update(&mut app, Message::OpenJump);
         let s = signed_in(&mut app);
-        assert!(s.lightbox.is_none() && s.jump.is_some(), "Ctrl+K over the lightbox replaces it");
+        assert!(matches!(s.overlay, Some(Overlay::Jump(_))), "Ctrl+K over the lightbox replaces it");
         let _ = update(&mut app, Message::Escape);
-        assert!(signed_in(&mut app).jump.is_none());
+        assert!(signed_in(&mut app).overlay.is_none());
         // A form: Escape closes it too.
-        signed_in(&mut app).form = Some(FormState::new(Network::Mesh, FormFor::Modal("f".into()), "Form".into(), Vec::new()));
+        signed_in(&mut app).overlay = Some(Overlay::Form(FormState::new(Network::Mesh, FormFor::Modal("f".into()), "Form".into(), Vec::new())));
         let _ = update(&mut app, Message::Escape);
-        assert!(signed_in(&mut app).form.is_none());
+        assert!(signed_in(&mut app).overlay.is_none());
         // A profile's open-this-link confirm.
         let _ = update(&mut app, Message::Profile(profile_ui::Msg::Link("https://x.co".into())));
         let _ = update(&mut app, Message::Escape);
@@ -10397,6 +10313,23 @@ mod tests {
         assert!(s.threads.is_some(), "a listed thread keeps its list open");
         let _ = update(&mut app, pick("b"));
         assert!(signed_in(&mut app).threads.is_none());
+    }
+
+    #[test]
+    fn toasts_queue_up_to_three_and_a_click_takes_one_down() {
+        let mut app = app();
+        let s = signed_in(&mut app);
+        for text in ["a", "b", "c", "d"] {
+            s.toast(ToastKind::Info, text);
+        }
+        s.toast(ToastKind::Error, "d");
+        let texts: Vec<&str> = s.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["b", "c", "d"], "the oldest went; the same text didn't stack");
+        assert_eq!(s.toasts.back().map(|t| t.kind), Some(ToastKind::Error));
+        let id = s.toasts[0].id;
+        let _ = update(&mut app, Message::DismissToast(id));
+        assert_eq!(signed_in(&mut app).toasts.len(), 2);
+        assert!(ToastKind::Ok.lasts() < ToastKind::Warn.lasts() && ToastKind::Warn.lasts() < ToastKind::Error.lasts());
     }
 
     #[test]
@@ -10455,7 +10388,7 @@ mod tests {
         session.web_chat = Some(chat(Network::Discord, "nix"));
         attach(&mut session, file("a.png"));
         assert!(session.pending_attachment.is_none());
-        assert!(session.status.as_deref().is_some_and(|s| s.contains("Discord")), "{:?}", session.status);
+        assert!(session.toasts.back().is_some_and(|t| t.text.contains("Discord")));
     }
 
     #[test]
@@ -10480,12 +10413,12 @@ mod tests {
         assert_eq!(session.pending_attachment.as_ref().map(|a| a.filename.as_str()), Some(names[0]));
         assert!(session.pending_attachment.as_ref().unwrap().preview.is_some(), "a picture has a preview");
         assert_eq!(session.queued_attachments.iter().map(|a| a.filename.as_str()).collect::<Vec<_>>(), [names[1]]);
-        assert!(session.status.as_deref().is_some_and(|s| s.contains("a folder")), "{:?}", session.status);
+        assert!(session.toasts.back().is_some_and(|t| t.text.contains("a folder")));
 
         let mut discord = Session::new(None);
         discord.web_chat = Some(chat(Network::Discord, "nix"));
         assert_eq!(attach_files(&mut discord, read_files(&paths[..1])), 0);
-        assert!(discord.status.as_deref().is_some_and(|s| s.contains("Discord")));
+        assert!(discord.toasts.back().is_some_and(|t| t.text.contains("Discord")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

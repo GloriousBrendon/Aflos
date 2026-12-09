@@ -25,7 +25,7 @@ pub const ICON_MD: f32 = 17.0;
 /// The box an icon button centres its icon in.
 const ICON_BOX: f32 = 20.0;
 /// A 1 px line.
-const HAIRLINE: f32 = 1.0;
+pub const HAIRLINE: f32 = 1.0;
 /// The presence dot on an avatar, and its ring.
 const DOT: f32 = 10.0;
 const DOT_RING: f32 = 2.0;
@@ -36,7 +36,7 @@ const KNOB: f32 = 16.0;
 /// The inset of a segmented strip around its choices.
 const STRIP_PAD: f32 = 3.0;
 /// How wide a tooltip may grow.
-const TIP_W: f32 = 280.0;
+pub const TIP_W: f32 = 280.0;
 /// A radius past half any control's height: draws a pill.
 pub const PILL: f32 = 999.0;
 /// Disabled controls draw at this opacity.
@@ -106,6 +106,8 @@ pub enum Icon {
     Check,
     CheckCheck,
     Play,
+    Info,
+    Alert,
 }
 
 impl Icon {
@@ -148,6 +150,8 @@ impl Icon {
             Icon::Check => include_bytes!("../icons/check.svg"),
             Icon::CheckCheck => include_bytes!("../icons/check-check.svg"),
             Icon::Play => include_bytes!("../icons/play.svg"),
+            Icon::Info => include_bytes!("../icons/info.svg"),
+            Icon::Alert => include_bytes!("../icons/triangle-alert.svg"),
         }
     }
 }
@@ -411,27 +415,56 @@ pub fn row_button<'a>(
         })
 }
 
-/// Wraps a control that can't work yet with an explanatory tooltip.
-pub fn not_yet<'a>(
+/// How long the pointer rests before a tooltip shows, and its gap.
+const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(450);
+const TIP_GAP: f32 = 6.0;
+
+/// A styled tooltip on `content`, after a short rest. Rail: Right.
+/// Composer, hover bar, call bar, user panel: Top. Headers, top bar: Bottom.
+pub fn tip<'a>(content: impl Into<Element<'a, Message>>, label: impl text::IntoFragment<'a>, side: tooltip::Position, p: &Palette, l: &Layout) -> Element<'a, Message> {
+    tip_body(content, sans(label, T_MD, Weight::Normal, p.text_bright()).into(), side, p, l)
+}
+
+/// [`tip`] with a keybind after the label: "Mute · Ctrl+Shift+M".
+pub fn tip_key<'a>(
     content: impl Into<Element<'a, Message>>,
-    why: &'a str,
+    label: impl text::IntoFragment<'a>,
+    key: impl text::IntoFragment<'a>,
+    side: tooltip::Position,
     p: &Palette,
     l: &Layout,
 ) -> Element<'a, Message> {
-    let (fill, edge, fg, radius) = (p.panel_dim(), p.border_ctrl(), p.text(), l.chip_radius());
-    tooltip(
-        content,
-        container(text(why).size(T_MD).color(fg))
-            .padding([4, 8])
-            .max_width(TIP_W)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: border::rounded(radius).color(edge).width(HAIRLINE),
-                ..container::Style::default()
-            }),
-        tooltip::Position::Bottom,
-    )
-    .into()
+    let body = row![sans(label, T_MD, Weight::Normal, p.text_bright()), mono(key, T_SM, p.text_muted())].spacing(6).align_y(Alignment::Center);
+    tip_body(content, body.into(), side, p, l)
+}
+
+fn tip_body<'a>(content: impl Into<Element<'a, Message>>, body: Element<'a, Message>, side: tooltip::Position, p: &Palette, l: &Layout) -> Element<'a, Message> {
+    let (fill, edge, shade, radius) = (p.panel_dim(), p.border_ctrl(), alpha(p.background(), 0.4), l.chip_radius());
+    let body = container(body).padding([4, 8]).max_width(TIP_W).style(move |_| container::Style {
+        background: Some(fill.into()),
+        border: border::rounded(radius).color(edge).width(HAIRLINE),
+        shadow: iced::Shadow { color: shade, offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 },
+        ..container::Style::default()
+    });
+    tooltip(content, body, side).gap(TIP_GAP).padding(0).delay(TIP_DELAY).snap_within_viewport(true).into()
+}
+
+/// An [`icon_button`] with a [`tip`] naming it.
+pub fn icon_button_tip<'a>(
+    which: Icon,
+    msg: Option<Message>,
+    active: bool,
+    label: impl text::IntoFragment<'a>,
+    side: tooltip::Position,
+    p: &Palette,
+    l: &Layout,
+) -> Element<'a, Message> {
+    tip(icon_button(which, msg, active, p, l), label, side, p, l)
+}
+
+/// Wraps a control that can't work yet with a tooltip saying why.
+pub fn not_yet<'a>(content: impl Into<Element<'a, Message>>, why: &'a str, p: &Palette, l: &Layout) -> Element<'a, Message> {
+    tip(content, why, tooltip::Position::Bottom, p, l)
 }
 
 /// A round initials avatar; `fill` is the network color (or accent for you).
@@ -648,6 +681,67 @@ fn as_editor(
         let style = field(theme, status);
         text_editor::Style { background: style.background, border: style.border, placeholder: style.placeholder, value: style.value, selection: style.selection }
     }
+}
+
+/// How dark a dialog's scrim is, and the lightbox's.
+pub const SCRIM: f32 = 0.6;
+pub const SCRIM_MEDIA: f32 = 0.92;
+/// How far a palette sits from the top of the window.
+const PALETTE_TOP: f32 = 96.0;
+/// The tallest a dialog grows before it scrolls.
+const MODAL_MAX_H: f32 = 720.0;
+
+/// Where a [`modal`] sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// A dialog, in the middle.
+    Center,
+    /// A palette or picker, near the top.
+    Top,
+    /// Media: no card, a darker scrim, as big as it fits.
+    Full,
+}
+
+/// A dialog over a scrim. Nothing behind it gets a click, hover or the
+/// wheel. `close` is a centred dialog's ✕ (and a scrim click, if
+/// `scrim_closes`: off for dialogs holding typed input, so a stray click
+/// doesn't lose it).
+pub fn modal<'a>(
+    content: impl Into<Element<'a, Message>>,
+    width: f32,
+    place: Place,
+    close: Option<Message>,
+    scrim_closes: bool,
+    p: &Palette,
+    l: &Layout,
+) -> Element<'a, Message> {
+    use iced::widget::{mouse_area, opaque};
+    let scrim = alpha(p.background(), if place == Place::Full { SCRIM_MEDIA } else { SCRIM });
+    let dismiss = close.clone().filter(|_| scrim_closes);
+    let mut backdrop = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style {
+        background: Some(scrim.into()),
+        ..container::Style::default()
+    }));
+    if let Some(dismiss) = dismiss {
+        backdrop = backdrop.on_press(dismiss);
+    }
+    let backdrop = opaque(backdrop);
+    let front = match place {
+        Place::Full => container(opaque(content)).padding(l.pad() * 4.0).center(Length::Fill),
+        Place::Center | Place::Top => {
+            let pad = if place == Place::Top { l.pad() } else { l.pad() * 3.0 };
+            let mut card = stack![container(content).padding(pad).width(Length::Fill)];
+            // A palette's field fills its top, so it closes by Esc or the scrim alone.
+            if let Some(close) = close.filter(|_| place == Place::Center) {
+                let x = icon_button(Icon::Close, Some(close), false, p, l);
+                card = card.push(container(x).width(Length::Fill).align_x(Alignment::End).padding(l.gap()));
+            }
+            let card = opaque(pane(card, true, p, l, false).max_width(width).max_height(MODAL_MAX_H));
+            let outer = container(card).width(Length::Fill).height(Length::Fill).center_x(Length::Fill);
+            if place == Place::Top { outer.padding(iced::Padding { top: PALETTE_TOP, ..iced::Padding::ZERO }) } else { outer.center_y(Length::Fill) }
+        }
+    };
+    stack![backdrop, front].into()
 }
 
 /// `content`, sending `msg` when it's pressed anywhere, even where a button,

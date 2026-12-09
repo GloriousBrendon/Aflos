@@ -360,8 +360,7 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
         // A bot's form.
         Event::Form(form) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.close_overlays();
-                session.form = Some(crate::FormState::new(network, crate::FormFor::Modal(form.id.clone()), form.title.clone(), form.fields.clone()));
+                session.overlay = Some(crate::Overlay::Form(crate::FormState::new(network, crate::FormFor::Modal(form.id.clone()), form.title.clone(), form.fields.clone())));
             }
         }
         // A chat's pins, for its open pane.
@@ -440,10 +439,9 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
         }
         Event::Contacts { query, contacts } => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(picker) = session
-                    .new_chat
-                    .as_mut()
-                    .filter(|p| p.network == network && p.query == *query)
+                && let Some(crate::Overlay::NewChat(picker)) = &mut session.overlay
+                && picker.network == network
+                && picker.query == *query
             {
                 picker.contacts = contacts.clone();
             }
@@ -459,7 +457,7 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
             let (name, kind) =
                 found.unwrap_or_else(|| (chat.clone(), aflos_integration::ChatKind::Direct));
             if let Screen::LoggedIn(session) = &mut state.screen {
-                session.new_chat = None;
+                session.overlay.take_if(|o| matches!(o, crate::Overlay::NewChat(..)));
             }
             let open = crate::WebChat {
                 network,
@@ -470,9 +468,9 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
             return Task::done(Message::WebChatSelected(open));
         }
         // An invite being joined in the join dialog.
-        Event::Reply { id, ok, error } if matches!(&state.screen, Screen::LoggedIn(s) if s.join_server.as_ref().is_some_and(|d| d.waiting == Some(*id))) => {
+        Event::Reply { id, ok, error } if matches!(&state.screen, Screen::LoggedIn(s) if matches!(&s.overlay, Some(crate::Overlay::JoinServer(d)) if d.waiting == Some(*id))) => {
             if let Screen::LoggedIn(session) = &mut state.screen
-                && let Some(dialog) = &mut session.join_server
+                && let Some(crate::Overlay::JoinServer(dialog)) = &mut session.overlay
             {
                 (dialog.busy, dialog.waiting) = (false, None);
                 dialog.note = Some(match (ok, error) {
@@ -491,13 +489,11 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
         } => {
             if let Screen::LoggedIn(session) = &mut state.screen {
                 // A chat being started is waiting on this, most likely.
-                match session
-                    .new_chat
-                    .as_mut()
-                    .filter(|p| p.network == network && p.busy)
-                {
-                    Some(picker) => (picker.busy, picker.error) = (false, Some(error.clone())),
-                    None => session.status = Some(format!("{name}: {error}")),
+                match &mut session.overlay {
+                    Some(crate::Overlay::NewChat(picker)) if picker.network == network && picker.busy => {
+                        (picker.busy, picker.error) = (false, Some(error.clone()))
+                    }
+                    _ => session.toast(crate::ToastKind::Error, format!("{name}: {error}")),
                 }
             }
         }
@@ -532,14 +528,14 @@ fn fetched(
                 }
                 _ => {}
             }
-            session.status = Some(format!("Couldn't get that: {error}"));
+            session.toast(crate::ToastKind::Error, format!("Couldn't get that: {error}"));
             return Task::none();
         }
     };
     if opening {
-        session.status = open_url(&path.to_string_lossy())
-            .err()
-            .map(|e| format!("Couldn't open that: {e}"));
+        if let Err(e) = open_url(&path.to_string_lossy()) {
+            session.toast(crate::ToastKind::Error, format!("Couldn't open that: {e}"));
+        }
         return Task::none();
     }
     match form {
@@ -567,7 +563,7 @@ fn fetched(
                     }
                 }
                 Err(e) => {
-                    session.status = Some(format!("Couldn't play that voice note: {e}"));
+                    session.toast(crate::ToastKind::Error, format!("Couldn't play that voice note: {e}"));
                     if waiting {
                         session.player = None;
                     }
@@ -627,7 +623,7 @@ pub(crate) fn send_files(
         .by_network(chat.network)
         .map(|(e, _)| super::dir(&e.id).join("files"));
     let Some(dir) = dir.filter(|_| sends) else {
-        session.status = Some(format!("{} can't send files.", chat.network.spec().name));
+        session.toast(crate::ToastKind::Warn, format!("{} can't send files.", chat.network.spec().name));
         return;
     };
     let rest = std::mem::take(&mut session.queued_attachments);
@@ -635,7 +631,7 @@ pub(crate) fn send_files(
         let name = crate::safe_filename(&file.filename);
         let path = dir.join(format!("out-{}-{n}-{name}", std::process::id()));
         if let Err(err) = std::fs::write(&path, &file.data) {
-            session.status = Some(format!("Couldn't send {}: {err}", file.filename));
+            session.toast(crate::ToastKind::Error, format!("Couldn't send {}: {err}", file.filename));
             continue;
         }
         let caption = if n == 0 {
@@ -710,7 +706,7 @@ pub(crate) fn open(state: &mut App, url: String) {
         .allows(network, aflos_integration::Permission::Files)
     {
         if let Screen::LoggedIn(session) = &mut state.screen {
-            session.status = Some(format!(
+            session.toast(crate::ToastKind::Warn, format!(
                 "{} wasn't allowed files when it was installed.",
                 network.spec().name
             ));
@@ -726,7 +722,7 @@ pub(crate) fn open(state: &mut App, url: String) {
     );
     state.integrations.opening.insert(url);
     if let Screen::LoggedIn(session) = &mut state.screen {
-        session.status = Some("Opening…".to_string());
+        session.toast(crate::ToastKind::Info, "Opening…");
     }
 }
 
