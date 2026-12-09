@@ -1,7 +1,7 @@
 # Roadmap to Aflos 1.0
 
 Status: **2026-12-09, at 0.7.0.** R1, R3, R4 and R5 decided on
-2026-11-26; R2, R7 and R8 on 2026-12-09; **R6 open** (below). This file
+2026-11-26; R2, R6, R7 and R8 on 2026-12-09 (below). This file
 is the one roadmap. Written from the capability map, the specs, what
 0.7.0 does today and the research in
 [docs/ideas/aflos-1.0.md](docs/ideas/aflos-1.0.md). "1.0" here means:
@@ -60,8 +60,8 @@ friend-held mail.
   free: no hosted seeds or relays, no VPS. So no running costs without
   revenue, no shutdown risk, no uptime promises, no data-processing
   agreements, no status page. Revenue is:
-  - (b) a **commercial licence**, annual, by headcount band (what it
-    covers depends on R6);
+  - (b) a **commercial licence**, annual, by headcount band for the
+    Business-only crates (R6);
   - (c) **paid setup and support**;
   - the **Aflos Box**: a pre-imaged mini PC we resell (not custom
     hardware) that runs the organisation's seed, relay and on-site
@@ -69,24 +69,19 @@ friend-held mail.
     same image on a spare PC or a NAS instead.
 
   Dropped: (a) hosted seeds and (d) per-seat pricing. Personal stays as it
-  is (the homelab seed plus n0's relays) and is the funnel, not the
-  product: the risk that a power cut takes the home seed down is
+  is (the homelab seed plus n0's relays). It isn't the sales funnel
+  for businesses either: sales come from direct outreach, so there's no
+  extra Personal work until a pilot pays. The risk that a power cut takes the home seed down is
   accepted, and address records in the DHT and friend-held mail reduce
   what depends on it.
-- **R6: licensing for the Business edition. OPEN**, and must be decided
-  before the admin features (Phase 2c, from SPEC-org) are built.
-  - **Option A, open core.** Personal and Mesh-Node stay AGPL. The
-    Business-only features (organisations, LAN admin, the archive, R5's
-    accounts) are under a commercial licence, which the sole copyright
-    holder can grant.
-  - **Option B, everything AGPL.** Revenue comes from setup, support and
-    the box only.
-
-  The research flags B as the main revenue risk: with the whole Business
-  edition free under the AGPL, a firm can run it without paying, and
-  Obsidian dropped its honour-system commercial licence in 2025 because it
-  didn't work. The CLA stays in Phase 1 either way, so both options stay
-  open while others contribute.
+- **R6: open core.** Personal and Mesh-Node stay AGPL. The Business-only
+  features (organisations, LAN admin, the archive, R5's accounts and key
+  escrow) live in separate crates under a commercial licence, which the
+  sole copyright holder can grant. Why not everything AGPL with revenue
+  from setup, support and the box only: that sells one developer's time,
+  which doesn't scale. The CLA must be in place before anyone else
+  contributes. Because the Business build also links the AGPL crates, it
+  must cover every crate that build links, not only the commercial ones.
 - **R7: chat and voice, not Outlook.** Aflos replaces Teams and Slack and
   sits next to whatever email and calendar the business already has.
   External email keeps them on Outlook regardless; an IMAP bridge would
@@ -101,11 +96,14 @@ friend-held mail.
   Bluetooth and Wi-Fi Direct are dropped (desktop only, patchy on Windows
   and Linux). LoRa is a possible text-only integration after 1.0, ideally
   community-built, never marketed. Amateur radio is out for good: those
-  bands forbid encryption.
+  bands forbid encryption. **mDNS discovery is off in Personal and on by
+  default in Business only.**
 
 ## Phase 1: stable for the public (0.7.x)
 
 What a stranger needs to install it, use it daily and not hit a wall.
+Only code signing, Copy diagnostics and the CLA are in the minimum
+sellable version (below); the rest waits until a pilot pays.
 
 - [x] **Audio** (SPEC-audio). Left: PLAN-audio Checkpoint B by hand.
 - [x] **Integrations** in place of built-in clients (0.7.0,
@@ -128,14 +126,30 @@ What a stranger needs to install it, use it daily and not hit a wall.
 - **Release the 2026-12-08 work** (pins, polls, search, link previews,
   threads) with its app side.
 
+## Minimum sellable version
+
+What the first paying pilot gets, and nothing more: code signing, LAN
+mode and the Aflos Box, Copy diagnostics, the CLA, and setup as a
+service (the box installed, people and Spaces set up by hand, LAN mode
+turned on). **The first pilot comes right after LAN mode and the box.**
+Everything else waits for paying demand. Targets: accountants and
+attorneys first, through direct outreach. Medical practices are not
+first targets: their retention and consent rules clash with the design.
+The pitch is a hypothesis the pilots test: POPIA and control ("client
+data off staff phones, on a box you own") may be the lead, with LAN mode
+during outages as the extra. When the internet is down, many firms can't
+work anyway (eFiling, cloud accounting, email) or switch to WhatsApp on
+mobile data. See [design/PLAN-1.0.md](design/PLAN-1.0.md).
+
 ## Phase 2: Aflos Business (0.8.0)
 
-For teams of 5 to 50 (R1); Business only (R3, R5). LAN mode first: it is
-the sales case and has no code yet.
+For teams of 5 to 50 (R1); Business only (R3, R5). LAN mode and the box
+first; they have no code yet. The rest of this phase is built once a
+pilot asks for it. Until then, setup does the organisation by hand.
 
-- **LAN mode** (R8): mDNS discovery, chat, calls, files and Spaces over
-  the office network with no internet. The case you sell on in South
-  Africa is connectivity outages (cable theft, fibre vandalism, an ISP
+- **LAN mode** (R8): mDNS discovery (on by default in Business only), chat, calls, files and Spaces over
+  the office network with no internet. Where it sells in South Africa,
+  it's on connectivity outages (cable theft, fibre vandalism, an ISP
   down), more than load shedding, which has largely stopped. Document
   that switches and access points need a UPS.
 - **The Aflos Box**: the organisation's own seed, relay and archive in one
@@ -164,6 +178,8 @@ the sales case and has no code yet.
 - **Granular roles and permissions** per channel.
 
 ## Phase 3: Personal without the seed (0.9.0)
+
+After Business, and only once a pilot pays.
 
 - **Address records in the DHT** (pkarr), so finding someone doesn't need
   a seed; seeds stay for mail.

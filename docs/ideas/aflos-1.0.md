@@ -2,7 +2,9 @@
 
 Written 2026-12-09 from three research passes (competitor frustrations,
 off-grid transports, business model and the South African market) and the
-decisions of the same day (ROADMAP.md: R2, R4, R7, R8; R6 is open). Every figure links its
+decisions of the same day (ROADMAP.md: R2, R4, R6, R7, R8). Revised the
+same day: open core, pilots first, a minimum sellable version, and the
+pitch as a hypothesis. Every figure links its
 source; more are listed at the end. Anything marked *unverified* couldn't
 be confirmed. The links come from the research passes and haven't each
 been re-read since: open each one before it goes into sales material.
@@ -16,10 +18,19 @@ server?
 
 ## Recommended direction
 
-**Sell outage-proof, vendor-free team chat to office-bound South African
-firms, and keep Personal free as the funnel.**
+**Sell client-data control and outage-proof team chat to South African
+accountants and attorneys, by direct outreach. Personal stays free but
+isn't the sales funnel.**
 
-The research points at one gap nobody fills: every team chat dies with the
+**The pitch is a hypothesis the pilots test.** POPIA and control ("client
+data off staff phones, on a box you own") may be the lead, with LAN mode
+during outages as the extra. The risk to the outage story: when the
+internet is down, many firms can't work anyway (SARS eFiling, cloud
+accounting, email) or switch to WhatsApp on mobile data. The first
+question for every pilot is *"When your internet is down, what do your
+people actually do, and what does it cost you?"*
+
+One gap nobody fills: every team chat dies with the
 internet or the vendor. Slack was down about 9.5 hours on 26 February 2025
 ([Slack status](https://slack-status.com/2025-02-26)); Microsoft 365 had
 outages of 8 hours or more in October 2025
@@ -50,10 +61,9 @@ than email at 88% (KnowBe4 Africa, reported by
 [Business Report](https://businessreport.co.za/companies/2026-04-24-whatsapp-overtakes-email-in-south-african-work-communications-raising-cybersecurity-concerns/)), and the business is the POPIA "responsible party" for client
 data sitting in staff phones. A departing employee leaves with the chats.
 Business's organisation-owned accounts, offboarding and kept backup keys
-(R5) answer that directly. **Without a phone app this argument is weak**,
-which is why the first customers should be office-bound firms
-(accountants, attorneys, engineers, medical and dental practices,
-financial advisers), and every pilot is asked whether no phone app is a
+(R5) answer that directly. This may be the stronger lead. **Without a phone app this argument is weak**,
+which is why the first customers are office-bound accountants and
+attorneys, and every pilot is asked whether no phone app is a
 dealbreaker.
 
 Pricing follows "never host" (R2): revenue comes from setup and support,
@@ -61,8 +71,9 @@ the Aflos Box and a commercial licence, all priced in fixed rand, which
 is itself a pitch against dollar-linked Microsoft prices that rose again
 in July 2026
 ([Microsoft](https://www.microsoft.com/en-us/microsoft-365/blog/2025/12/04/advancing-microsoft-365-new-capabilities-and-pricing-update)).
-Whether the Business-only features are AGPL or under that commercial
-licence is R6, still open.
+The Business-only features (organisations, LAN admin, the archive, R5's
+accounts and escrow) are open core, under that commercial licence (R6):
+selling setup and support time alone doesn't scale for one developer.
 
 ## Out-of-the-box ideas that survived
 
@@ -82,33 +93,35 @@ licence is R6, still open.
 
 - [ ] **LAN mode works with no internet at all**: two Aflos devices and a
       box on a switch with the WAN unplugged can find each other, open
-      Olm sessions, chat and call. *Test:* Task 9 of design/TODO-1.0.md (the first task), a
+      Olm sessions, chat and call. *Test:* T9 of design/TODO-1.0.md (the first code task), a
       spike, before anything else in Phase 2.
 - [ ] **The outage pain is felt.** *Test:* ask 5 to 10 target firms how
       many working hours they lost to connectivity outages last year, and
       what they did.
 - [ ] **No phone app isn't a dealbreaker for office-bound firms.** *Test:*
       the same conversations; any "no" moves Android up.
-- [ ] **Firms will pay for setup, support and a box when the software is
-      free.** Obsidian made its commercial licence optional on 20 February
+- [ ] **Firms will pay for the licence, setup, support and a box.** Obsidian made its commercial licence optional on 20 February
       2025, calling the old honour-system terms confusing
       ([Obsidian](https://obsidian.md/blog/free-for-work/)); Kastelo
       ([Syncthing](https://forum.syncthing.net/t/commercial-use-work-use/21949))
       and Umbrel show support and hardware can pay (Umbrel's revenue
-      figure is an *unverified* estimate). This is also R6. *Test:* a priced offer to the first pilots.
+      figure is an *unverified* estimate). That's why R6 is open core.
+      *Test:* a priced offer to the first pilots (T0).
 - [ ] **Devices holding mail for others can't be abused** (storage, spam).
       *Test:* quotas and expiry in the mailbox-holder spec, under the
       existing seed limits.
 
-## MVP scope (the first pilot, before 1.0)
+## MVP scope: the minimum sellable version
 
-In: the Business edition build, LAN mode, the Aflos Box image (seed,
-relay, mail holder), organisations with invite links and offboarding,
-accounts the organisation sets up with kept backup keys. That's enough to
-put one real office on Aflos during an outage.
+In: code signing, LAN mode and the Aflos Box, Copy diagnostics, the CLA,
+and setup as a service: the box installed, the firm's people and Spaces
+set up by hand, LAN mode turned on. The first pilot starts as soon as
+LAN mode and the box work.
 
-Out of the first pilot (still in 1.0): the archive, retention and export,
-events, granular permissions, directory, guests.
+Out until a paying pilot asks: the Business edition build, organisations,
+offboarding, R5 accounts and key escrow, store-and-forward between
+members, the archive, retention and export, events, permissions,
+directory, guests, and all Personal work.
 
 ## Not doing (and why)
 
@@ -129,6 +142,11 @@ events, granular permissions, directory, guests.
   project controls.
 - **Per-seat pricing and free-tier caps**: they're what users hate about
   Slack and Mattermost.
+- **Medical practices as first targets**: their retention and consent
+  rules clash with the design (messages copied to every member's device,
+  expiry and delete as requests).
+- **Personal as the sales funnel, or Personal polish before a pilot
+  pays**: sales come from direct outreach.
 - **Leading with load shedding**: Eskom reports more than 560 days without it
   (Nov 2026, [SAnews](https://www.sanews.gov.za/node/85997)). Lead with connectivity outages.
 - **Tor, Nostr, SMS gateways**: they need the internet or a carrier, so
@@ -173,7 +191,7 @@ pipe under Olm, audited before mesh modes are marketed.
 ([The Register](https://www.theregister.com/2025/07/25/microsoft_admits_it_cannot_guarantee/)); the ICC is moving
 to openDesk; Schleswig-Holstein replaced Exchange. In South Africa no law
 compels a move off M365 (POPIA s72 allows transfers with adequate
-protection); the pitch is risk, for legal, medical and financial firms.
+protection); the pitch is risk, for law and accounting firms.
 
 ## Sources
 

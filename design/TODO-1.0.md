@@ -8,15 +8,40 @@ Mesh-Node repo, "Voice" this one. Unless a task says otherwise:
 - **Docs:** README, CHANGELOG and the spec's status updated as the feature
   lands.
 
+Marks: **[MSV]** is the minimum sellable version (PLAN-1.0.md); **[Demand]**
+waits until a paying pilot asks for it.
+
 Each feature task produces or follows its `design/mesh/SPEC-*` and
 `PLAN-*`, which break it down further if it turns out bigger than
 described here.
 
 ---
 
+## Now
+
+### T0: Pilot conversations, now (you, no code)
+**Description:** 5 to 10 firms, accountants and attorneys first (not
+medical practices: their retention and consent rules clash with the
+design). The key question: **"When your internet is down, what do your
+people actually do, and what does it cost you?"** Also: is no phone app a
+dealbreaker, and what would they pay for setup, support and the box? Test
+the pitch as a hypothesis: POPIA and control ("client data off staff
+phones, on a box you own") as the lead, LAN mode during outages as the
+extra.
+**Acceptance criteria:**
+- [ ] Answers written down in `docs/ideas/pilots.md`, with what each firm does today when the internet is down (eFiling, cloud accounting, WhatsApp on mobile data).
+- [ ] ROADMAP R2 and R4 and the pitch revisited from the answers.
+**Dependencies:** None (start now). **Scope:** human
+
+---
+
 ## Phase 1: stable for the public (0.7.x)
 
-### T1: Release the 2026-12-08 engine work with its app side
+Only T3, T5 and T6 are in the minimum sellable version. The rest is
+Personal work and waits until a pilot pays (T7 sooner if the pilot hits
+it).
+
+### T1: Release the 2026-12-08 engine work with its app side  [Demand]
 **Description:** Pins, polls, search, link previews and threads were
 merged in Node on 2026-12-08. Check that each has its screens in Voice,
 finish what's missing and release as 0.7.x.
@@ -26,8 +51,10 @@ finish what's missing and release as 0.7.x.
 **Verification:** tests pass; a by-hand look at each feature on Linux and Windows.
 **Dependencies:** None. **Files:** `crates/aflos/src/mesh_dm.rs`, `mesh_spaces.rs`, `CHANGELOG.md`. **Scope:** M
 
-### T2: Personal / Business edition switch
-**Description:** A `business` Cargo feature in `crates/aflos` sets the
+### T2: Personal / Business edition switch  [Demand]
+**Description:** Comes with the first commercial crate (R6), not before the first pilot:
+for the pilot, setup turns LAN mode on in `config.toml`. A `business`
+Cargo feature in `crates/aflos` links the commercial crates and sets the
 name, icon, data folder, update channel and installer, and leaves out
 Matrix and third-party integrations (R3).
 **Acceptance criteria:**
@@ -37,7 +64,7 @@ Matrix and third-party integrations (R3).
 **Verification:** both builds install side by side on Windows without touching each other's data.
 **Dependencies:** None. **Files:** `crates/aflos/Cargo.toml`, `main.rs`, `update.rs`, `installer/build.ps1`, `installer/*.iss`. **Scope:** M
 
-### T3: Copy diagnostics
+### T3: Copy diagnostics  [MSV]
 **Description:** A button in Settings copies version, OS, edition and the
 last log lines, with no message content and no IDs.
 **Acceptance criteria:**
@@ -45,7 +72,7 @@ last log lines, with no message content and no IDs.
 **Verification:** tests pass; paste into a report by hand.
 **Dependencies:** None. **Files:** `crates/aflos/src/ui.rs`, a new small module. **Scope:** S
 
-### T4: Seed monitoring with an alert
+### T4: Seed monitoring with an alert  [Demand]
 **Description:** The home seed reports that it's up and taking callers;
 you get an alert if it isn't. No second seed (R2).
 **Acceptance criteria:**
@@ -53,7 +80,7 @@ you get an alert if it isn't. No second seed (R2).
 **Verification:** stop the container and see the alert.
 **Dependencies:** None. **Files:** Node `deploy/compose.yaml`, `deploy/SERVER.md`. **Scope:** S
 
-### T5: Windows code signing
+### T5: Windows code signing  [MSV]
 **Description:** Release CI signs the setup exe and binaries so
 SmartScreen doesn't warn on every install and update.
 **Acceptance criteria:**
@@ -61,14 +88,17 @@ SmartScreen doesn't warn on every install and update.
 **Verification:** install on a clean Windows Sandbox: no SmartScreen block.
 **Dependencies:** a certificate (you). **Files:** `.github/workflows/*`, `installer/build.ps1`. **Scope:** S
 
-### T6: Contributor licence agreement
-**Description:** A CLA so commercial licences (R2) stay possible.
+### T6: Contributor licence agreement  [MSV]
+**Description:** A CLA so the open-core Business build (R6) stays
+legal. It must cover every crate the Business build links, AGPL ones
+included, since only a copyright holder can license those under other
+terms. No outside contributions are accepted before it's in place.
 **Acceptance criteria:**
 - [ ] CONTRIBUTING.md in both repos names the CLA; PRs are checked for it.
 **Verification:** a test PR from another account is asked to sign.
 **Dependencies:** wording checked by a lawyer. **Files:** `CONTRIBUTING.md`, `.github/`. **Scope:** XS
 
-### T7: Reconnect after sleep and network changes
+### T7: Reconnect after sleep and network changes  [Demand]
 **Description:** After sleep, a Wi-Fi change or a cable pulled and back,
 friends, Spaces and mail come back without restarting.
 **Acceptance criteria:**
@@ -77,13 +107,13 @@ friends, Spaces and mail come back without restarting.
 **Verification:** a test in Node that drops and restores the endpoint's network; by hand with a laptop sleeping.
 **Dependencies:** None. **Files:** Node `crates/mesh-transport/src/endpoint.rs`, `crates/mesh-node/src/routing.rs`. **Scope:** M
 
-### T8: The "Before beta" checks, by hand
+### T8: The "Before beta" checks, by hand  [Demand]
 **Description:** CAPABILITY-MAP's list, in one or two sittings.
 **Acceptance criteria:**
 - [ ] Every item ticked in its plan, or a bug filed for it.
 **Dependencies:** T1. **Scope:** human
 
-## Checkpoint 1: public beta
+## Checkpoint 1: public beta [Demand]
 - [ ] T1 to T8 done; tests pass; builds clean.
 - [ ] A stranger installs Personal on a clean Windows PC and chats with you.
 
@@ -91,7 +121,7 @@ friends, Spaces and mail come back without restarting.
 
 ## Phase 2a: LAN mode (0.8.0)
 
-### T9: Spike: two nodes and a relay, WAN unplugged  ⚠ FIRST TASK when work starts
+### T9: Spike: two nodes and a relay, WAN unplugged  ⚠ FIRST CODE TASK when work starts  [MSV]
 **Description:** Throwaway branch in Node. Turn on iroh's local-network
 address lookup, point relays at a relay on the LAN, unplug the WAN. Find
 out what breaks: discovery, Olm pre-keys at seeds, addresses, calls.
@@ -117,23 +147,24 @@ reading before building:
 **Verification:** a by-hand run on a switch with no uplink; notes in `design/mesh/SPIKE-lan.md`.
 **Dependencies:** None. **Files:** Node `Cargo.toml` (iroh feature), `crates/mesh-transport/src/endpoint.rs`. **Scope:** S
 
-### T10: SPEC-lan and PLAN-lan
+### T10: SPEC-lan and PLAN-lan  [MSV]
 **Description:** From the spike's findings: what LAN mode does, how the
-box is found, mDNS in Personal (on, off or passive), what the user sees.
+box is found, what the user sees. mDNS is decided: off in Personal, on
+by default in Business only.
 **Acceptance criteria:**
 - [ ] Spec approved by you; plan tasks no larger than M.
 **Dependencies:** T9. **Files:** `design/mesh/SPEC-lan.md`, `PLAN-lan.md`. **Scope:** S
 
-### T11: Local discovery in transport
-**Description:** The spike's change done properly: local discovery on in
-Business, per SPEC-lan in Personal, a setting to turn it off.
+### T11: Local discovery in transport  [MSV]
+**Description:** The spike's change done properly: local discovery on by
+default in Business only, off in Personal, a setting to change it.
 **Acceptance criteria:**
 - [ ] Two nodes in one test, with relays disabled, connect through local discovery.
-- [ ] The setting turns it off, and then no mDNS packets are sent.
+- [ ] Personal sends no mDNS packets unless turned on; the setting turns it off in Business.
 **Verification:** Node tests pass; check with Wireshark.
 **Dependencies:** T10. **Files:** Node `crates/mesh-transport/src/endpoint.rs`, `lib.rs`, `crates/mesh-node/src/helper.rs`; Voice settings. **Scope:** M
 
-### T12: The Aflos Box: seed and relay on the LAN
+### T12: The Aflos Box: seed and relay on the LAN  [MSV]
 **Description:** `docker compose up` on a box, spare PC or NAS starts
 the seed and an iroh relay. Organisation members' Aflos uses that relay
 and seed first. It works with no internet.
@@ -143,7 +174,7 @@ and seed first. It works with no internet.
 **Verification:** by hand on a mini PC on a switch with no uplink.
 **Dependencies:** T11. **Files:** Node `deploy/compose.yaml`, `deploy/Dockerfile`, `deploy/SERVER.md`, `crates/mesh-node/src/seed.rs`. **Scope:** M
 
-### T13: "Office network only" in the app
+### T13: "Office network only" in the app  [MSV]
 **Description:** When the internet is gone but the LAN works, the app says
 so plainly, and shows what still works.
 **Acceptance criteria:**
@@ -152,23 +183,35 @@ so plainly, and shows what still works.
 **Verification:** tests on the state change; by hand with the WAN unplugged.
 **Dependencies:** T11. **Files:** `crates/aflos/src/mesh_ui.rs`, `crates/aflos-discord` helper protocol. **Scope:** S
 
+### T41: Setup as a service: the runbook  [MSV]
+**Description:** What paid setup does at a firm, written down so it's
+repeatable: install the box image, set each PC's config (LAN mode on,
+the box as relay and seed), create the people and Spaces by hand, check
+with the WAN unplugged, hand over.
+**Acceptance criteria:**
+- [ ] `design/SETUP-runbook.md` takes a fresh office from nothing to Checkpoint 2a's test in one visit.
+- [ ] A checklist the firm signs at handover (what's on the box, who holds what).
+**Verification:** a dry run on your own switch and PCs.
+**Dependencies:** T12. **Scope:** S
+
 ## Checkpoint 2a: an office with the internet unplugged
 - [ ] Three PCs and the box on a switch, WAN unplugged: DMs, a Space, a file and a voice channel call all work.
 - [ ] Plug the WAN back in: everything carries on with no restart.
-- [ ] Review with you before Phase 2b.
+- [ ] Review with you.
+- [ ] **FIRST PILOT** once T3, T5, T6 and T41 are done too: one accounting or law firm on LAN mode and a box, set up by hand (T41), for two weeks with one outage included (real or the WAN pulled).
 
 ---
 
 ## Phase 2b: store-and-forward
 
-### T14: SPEC-mailbox revision: holders beyond seeds
+### T14: SPEC-mailbox revision: holders beyond seeds  [Demand]
 **Description:** Let the box and members' devices be holders, with who may
 hold for whom, quotas, expiry and what a holder can see.
 **Acceptance criteria:**
 - [ ] Revision approved by you, with abuse limits stated in numbers.
-**Dependencies:** Checkpoint 2a. **Files:** `design/mesh/SPEC-mailbox.md`, `PLAN-mailbox.md`. **Scope:** S
+**Dependencies:** a paying pilot asks for it. **Files:** `design/mesh/SPEC-mailbox.md`, `PLAN-mailbox.md`. **Scope:** S
 
-### T15: The box holds mail on the LAN
+### T15: The box holds mail on the LAN  [Demand]
 **Description:** Mail to an offline colleague goes to the box over the LAN
 and is delivered when they come back, internet or not.
 **Acceptance criteria:**
@@ -176,7 +219,7 @@ and is delivered when they come back, internet or not.
 **Verification:** a Node test with a local seed and no relays; by hand on the office setup.
 **Dependencies:** T12, T14. **Files:** Node `crates/mesh-node/src/mail.rs`, `mailrec.rs`, `mailstore.rs`. **Scope:** M
 
-### T16: A member's device holds mail, opt-in
+### T16: A member's device holds mail, opt-in  [Demand]
 **Description:** With no box, a member's always-on PC can hold the
 organisation's or Space's mail, within quotas.
 **Acceptance criteria:**
@@ -190,16 +233,20 @@ organisation's or Space's mail, within quotas.
 
 ---
 
-## Phase 2c: organisations (the first pilot)
+## Phase 2c: organisations
 
-### T17: SPEC-org and PLAN-org  ⚠ your approval
+Built once a pilot asks for them. Until then, setup (T41) does the
+organisation's people and Spaces by hand. These live in the commercial
+crates (R6).
+
+### T17: SPEC-org and PLAN-org  ⚠ your approval  [Demand]
 **Description:** Organisations, invite links, offboarding, accounts the
 organisation sets up and kept backup keys: the R5 promises, in writing.
 **Acceptance criteria:**
 - [ ] Spec approved, saying exactly who can open what.
-**Dependencies:** T2; R6 decided (licensing). **Files:** `design/mesh/SPEC-org.md`, `PLAN-org.md`. **Scope:** S
+**Dependencies:** T2; a paying pilot asks for it. **Files:** `design/mesh/SPEC-org.md`, `PLAN-org.md`. **Scope:** S
 
-### T18: Organisations with invite links
+### T18: Organisations with invite links  [Demand]
 **Description:** An owner creates an organisation, adds Spaces to it and
 invites people with a link (never listed or searchable).
 **Acceptance criteria:**
@@ -208,21 +255,21 @@ invites people with a link (never listed or searchable).
 **Verification:** Node tests; by hand in the Business build.
 **Dependencies:** T17. **Files:** Node `crates/mesh-dm/src/space.rs`, a new `org.rs`, `crates/mesh-node/src/spaces.rs`; Voice `mesh_spaces.rs`. **Scope:** M
 
-### T19: Offboarding in one action
+### T19: Offboarding in one action  [Demand]
 **Description:** Removing a member takes them out of every organisation
 Space and rotates the Space keys.
 **Acceptance criteria:**
 - [ ] After removal, the member gets nothing new in any organisation Space (test).
 **Dependencies:** T18. **Files:** Node `crates/mesh-node/src/spaces.rs`, `org.rs`; Voice admin screen. **Scope:** S
 
-### T20: Accounts the organisation sets up
+### T20: Accounts the organisation sets up  [Demand]
 **Description:** An admin creates a member's identity and password on the
 admin device and hands it to the member's PC (link flow).
 **Acceptance criteria:**
 - [ ] The member's PC unlocks with the admin-set password; the admin device kept no unlocked copy beyond what SPEC-org allows.
 **Dependencies:** T18. **Files:** Node `crates/mesh-identity/src/account.rs`, `link.rs`; Voice onboarding. **Scope:** M
 
-### T21: Backup keys kept on an organisation device
+### T21: Backup keys kept on an organisation device  [Demand]
 **Description:** The organisation device keeps each member's backup key,
 for a lost password or a departed member (R5).
 **Acceptance criteria:**
@@ -230,41 +277,32 @@ for a lost password or a departed member (R5).
 - [ ] Personal builds have no code path to this (test).
 **Dependencies:** T20. **Files:** Node `crates/mesh-identity/src/keystore.rs`, `org.rs`; Voice admin screen. **Scope:** M
 
-### T22: Pilot conversations (you)
-**Description:** 5 to 10 office-bound firms: hours lost to outages last
-year, whether no phone app is a dealbreaker, would they pay for setup,
-support and a box, and at what price.
-**Acceptance criteria:**
-- [ ] Answers written down in `docs/ideas/pilots.md`; ROADMAP R4 and R2 revisited.
-**Dependencies:** None (start now). **Scope:** human
-
-## Checkpoint 2c: first pilot
-- [ ] One real office runs the Business build and a box for two weeks, one outage included (real or the WAN pulled).
-- [ ] T22's answers reviewed: do T23 to T28 still come next, or mobile?
+## Checkpoint 2c: organisations
+- [ ] A pilot's admin onboards and offboards a member without our help.
 
 ---
 
 ## Phase 2d: admin and team features (to 0.8.0)
 
-### T23: Message expiry per Space
+### T23: Message expiry per Space  [Demand]
 **Acceptance criteria:** [ ] An admin sets 30/90/365 days; older messages are gone from every member's device and the box (test). **Dependencies:** T18. **Files:** Node `crates/mesh-dm/src/space_store.rs`, `history.rs`. **Scope:** M
 
-### T24: Owner's export of a Space
+### T24: Owner's export of a Space  [Demand]
 **Acceptance criteria:** [ ] The owner exports a Space's history as readable files (HTML and JSON) with attachments; an export test round-trips it. **Dependencies:** T18. **Files:** Node `crates/mesh-dm/src/history.rs`; Voice Space settings. **Scope:** S
 
-### T25: The on-site archive
+### T25: The on-site archive  [Demand]
 **Description:** SPEC-archive first (your approval), then build: the box
 keeps an encrypted copy, opened only with two of the organisation's
 people approving.
 **Acceptance criteria:** [ ] One approver can't open it; two can (test). [ ] The box alone can't read it (test). **Dependencies:** T12, T21. **Scope:** L, so split it in PLAN-archive
 
-### T26: Scheduled events in a Space (R7)
+### T26: Scheduled events in a Space (R7)  [Demand]
 **Acceptance criteria:** [ ] Title, time, reminder and a join button that enters the voice channel; the reminder fires on every member's device. No invites or sync. **Dependencies:** None. **Files:** Node `crates/mesh-dm/src/space.rs`, `event.rs`; Voice `mesh_spaces.rs`. **Scope:** M
 
-### T27: Per-channel permissions
+### T27: Per-channel permissions  [Demand]
 **Acceptance criteria:** [ ] A role can be given or denied read, post and speak per channel; enforced by every member's node (test). **Dependencies:** None. **Files:** Node `crates/mesh-dm/src/space.rs`, `space_store.rs`. **Scope:** M
 
-### T28: Directory inside the organisation
+### T28: Directory inside the organisation  [Demand]
 **Acceptance criteria:** [ ] Members who opt in are listed to other members of the same organisation only (test). **Dependencies:** T18. **Scope:** S
 
 ## Checkpoint 2d: 0.8.0 released
@@ -272,7 +310,10 @@ people approving.
 
 ---
 
-## Phase 3: Personal without the seed (0.9.0)
+## Phase 3: Personal without the seed (0.9.0) [Demand]
+
+After Business. Personal isn't the sales funnel (sales come from direct
+outreach), so no extra Personal work until a pilot pays.
 
 - [ ] **T29: Address records in the DHT (pkarr).** Finding a friend works with the seed stopped (test). Spec first.
 - [ ] **T30: Friend-held mail.** T16's holders between friends, opt-in: mail arrives with the seed stopped (test). Dep: T16.
@@ -287,7 +328,7 @@ people approving.
 
 ## Phase 6: ready to sell (1.0)
 
-- [ ] **T36:** Commercial licence text, headcount bands and rand prices for licence, setup, support and box (from T22).
+- [ ] **T36:** Commercial licence text, headcount bands and rand prices for licence, setup, support and box (from T0).
 - [ ] **T37:** Business terms with R5's plain statement; lawyer-checked.
 - [ ] **T38:** Support channel and response times.
 - [ ] **T39:** Business page, one-page security overview, honest comparison with Teams, Slack and WhatsApp.
