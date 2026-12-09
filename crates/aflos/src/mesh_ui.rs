@@ -402,6 +402,7 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
             | mesh::Event::SpaceNotify(_)
             | mesh::Event::SpaceTyping { .. }
             | mesh::Event::Pins(_)
+            | mesh::Event::Found(_)
     ) {
         return crate::mesh_dm::event(state, event);
     }
@@ -606,6 +607,7 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
         | mesh::Event::SpaceNotify(_)
         | mesh::Event::SpaceTyping { .. }
         | mesh::Event::Pins(_)
+        | mesh::Event::Found(_)
         | mesh::Event::Call(_)
         | mesh::Event::Video { .. }
         | mesh::Event::VideoEnded { .. }

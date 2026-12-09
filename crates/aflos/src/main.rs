@@ -2641,8 +2641,15 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 && let Some(s) = &mut session.search
                 && !s.query.trim().is_empty()
             {
-                let run = aflos_integration::Cmd::FindMessages { chat: s.chat.clone(), query: s.query.trim().to_string(), everywhere: s.everywhere };
-                state.integrations.send(s.network, run);
+                if s.network == Network::Mesh {
+                    // This device's store only (SPEC-search SR1).
+                    if let Some(node) = &state.mesh.node {
+                        mesh_spaces::search(node, &s.chat, s.query.trim());
+                    }
+                } else {
+                    let run = aflos_integration::Cmd::FindMessages { chat: s.chat.clone(), query: s.query.trim().to_string(), everywhere: s.everywhere };
+                    state.integrations.send(s.network, run);
+                }
                 (s.busy, s.asked) = (true, s.query.trim().to_string());
             }
             Task::none()
