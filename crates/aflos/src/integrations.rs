@@ -220,6 +220,17 @@ impl Integrations {
         let (_, live) = self.by_network(network)?;
         live.handle.as_ref().map(|h| h.send(cmd))
     }
+
+    /// Asks for a section's member list, if it keeps them (WhatsApp
+    /// doesn't, and would say so each time its Groups tile is opened).
+    pub fn members(&self, network: Network, section: &str) {
+        let keeps = self.by_network(network).and_then(|(_, l)| l.hello.as_ref()).is_some_and(|h| {
+            h.supports.actions.contains(&aflos_integration::Action::Members)
+        });
+        if keeps {
+            self.send(network, Cmd::Members { section: section.to_owned() });
+        }
+    }
 }
 
 /// What the host sends the app about one integration.
