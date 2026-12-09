@@ -958,6 +958,21 @@ pub(crate) fn unread(live: &Live) -> u64 {
 }
 
 /// Its logo in its colour (or `color`, for an inactive tile).
+/// An integration's state in one wording for every screen: its panel,
+/// Accounts and the installed list.
+pub(crate) fn status_label(entry: &Entry, live: Option<&Live>, p: &crate::theme::Palette) -> (&'static str, iced::Color) {
+    use aflos_integration::State;
+    match (entry.off, live.and_then(|l| l.trouble.as_ref()), live.and_then(|l| l.state)) {
+        (true, _, _) => ("turned off", p.text_muted()),
+        (_, Some(Trouble::Stopped(_)), _) => ("▲ stopped", p.danger()),
+        (_, Some(_), _) => ("restarting…", p.warning()),
+        (_, None, Some(State::Online)) => ("● connected", p.success()),
+        (_, None, Some(State::SignedOut)) => ("▲ sign in needed", p.warning()),
+        (_, None, Some(State::Offline)) => ("▲ offline", p.warning()),
+        (_, None, Some(State::Connecting) | None) => ("connecting…", p.text_muted()),
+    }
+}
+
 pub(crate) fn logo<'a>(live: &Live, size: f32, color: iced::Color) -> Element<'a, Message> {
     match &live.icon {
         Some(icon) => iced::widget::svg(icon.clone())

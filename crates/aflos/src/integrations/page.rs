@@ -116,9 +116,10 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
             ]
             .spacing(2)
             .width(Length::Fill),
-            text(if entry.off { "turned off" } else { "on" })
-                .size(12)
-                .color(p.text_muted()),
+            {
+                let (label, color) = super::status_label(entry, live, p);
+                ui::mono(label, 11.0, color)
+            },
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);

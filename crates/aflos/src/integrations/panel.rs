@@ -25,19 +25,7 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
     let name = live
         .and_then(|l| l.hello.as_ref())
         .map_or(entry.id.as_str(), |h| h.name.as_str());
-    let status = match (
-        entry.off,
-        live.and_then(|l| l.trouble.as_ref()),
-        live.and_then(|l| l.state),
-    ) {
-        (true, _, _) => ("turned off", p.text_muted()),
-        (_, Some(Trouble::Stopped(_)), _) => ("stopped", p.danger()),
-        (_, Some(Trouble::Restarting(_)), _) => ("restarting…", p.warning()),
-        (_, None, Some(State::Online)) => ("● connected", p.success()),
-        (_, None, Some(State::SignedOut)) => ("signed out", p.warning()),
-        (_, None, Some(State::Offline)) => ("▲ offline", p.warning()),
-        (_, None, Some(State::Connecting) | None) => ("connecting…", p.text_muted()),
-    };
+    let status = super::status_label(entry, live, p);
     let face = match (live, network) {
         (Some(live), Some(n)) => logo(live, 28.0, p.network(n.spec())),
         _ => ui::icon(ui::Icon::Hash, 28.0, p.text_muted()),
