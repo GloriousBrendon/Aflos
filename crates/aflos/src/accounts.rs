@@ -213,7 +213,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
         }
         if warn {
             line = line.push(
-                ui::primary_button(ui::sans("Reconnect", 13.0, Weight::Semibold, p.accent_text()), Some(Message::AccountsReconnect(spec.id)), p, &state.layout)
+                ui::primary_button(ui::sans("Reconnect", ui::T_UI, Weight::Semibold, p.accent_text()), Some(Message::AccountsReconnect(spec.id)), p, &state.layout)
                     .padding([6, 12]),
             );
         }
@@ -510,7 +510,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
     let field = |label: &'static str, placeholder: &'static str| {
         column![
             ui::mono(label, 11.0, p.text_muted()),
-            text_input(placeholder, "").style(ui::input_style(p, l)).padding([10, 12]).size(13),
+            text_input(placeholder, "").style(ui::input_style(p, l)).padding([10, 12]).size(ui::T_UI),
         ]
         .spacing(6)
     };
@@ -531,7 +531,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
             let light = p.text_bright();
             let mut how = column![].spacing(4);
             for (i, step) in spec.how.iter().enumerate() {
-                how = how.push(text(format!("{}. {step}", i + 1)).size(13).color(p.text()));
+                how = how.push(text(format!("{}. {step}", i + 1)).size(ui::T_UI).color(p.text()));
             }
             column![
                 container(
@@ -551,7 +551,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
             .into()
         }
         Auth::Identity => text("Aflos's own network needs mesh-node, installed next to Aflos. Without it, Aflos starts without an identity.")
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text())
             .into(),
         Auth::Password => {
@@ -565,7 +565,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
                         .on_submit(Message::LoginSubmitted)
                         .secure(secure)
                         .padding([10, 12])
-                        .size(13),
+                        .size(ui::T_UI),
                 ]
                 .spacing(6)
             };
@@ -583,7 +583,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
         }
         Auth::Phone => column![
             field("PHONE NUMBER", "+27 …"),
-            text(format!("{} sends you a login code. Type it on the next screen.", spec.name)).size(13).color(p.text()),
+            text(format!("{} sends you a login code. Type it on the next screen.", spec.name)).size(ui::T_UI).color(p.text()),
         ]
         .spacing(12)
         .into(),
@@ -592,7 +592,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
                 .width(Length::Fill)
                 .padding(12)
                 .style(flat_button_style(p, l)),
-            text(spec.browser_note.unwrap_or_default()).size(13).color(p.text()),
+            text(spec.browser_note.unwrap_or_default()).size(ui::T_UI).color(p.text()),
         ]
         .spacing(12)
         .into(),
@@ -611,7 +611,7 @@ pub(crate) fn first_field(_state: &App, id: &str) -> Option<&'static str> {
 /// Step 2: what shows up in Aflos.
 fn sync_switches<'a>(state: &'a App, spec: &'static NetworkSpec, network: Option<Network>) -> Element<'a, Message> {
     let p = &state.palette;
-    let mut list = column![text("Pick what shows up in Aflos. You can change this later.").size(13).color(p.text())].spacing(4);
+    let mut list = column![text("Pick what shows up in Aflos. You can change this later.").size(ui::T_UI).color(p.text())].spacing(4);
     for item in spec.sync {
         let on = network.is_none_or(|n| synced(state, n, item.key));
         let toggle = network.is_some().then_some(Message::ToggleSync(spec.id, item.key));
@@ -629,7 +629,7 @@ fn done<'a>(spec: &'static NetworkSpec, p: &theme::Palette) -> Element<'a, Messa
             ..container::Style::default()
         }),
         ui::sans(format!("{} is connected", spec.name), 16.0, Weight::Semibold, p.text_bright()),
-        text("Chats appear under Home as they sync, usually in under a minute.").size(13).color(p.text_muted()),
+        text("Chats appear under Home as they sync, usually in under a minute.").size(ui::T_UI).color(p.text_muted()),
     ]
     .spacing(10)
     .padding([30, 0])

@@ -968,12 +968,12 @@ fn top8_set(node: Option<&mesh::Node>, shown: &[String], id: String, on: bool, s
 }
 
 fn label<'a>(t: impl text::IntoFragment<'a>, p: &theme::Palette) -> iced::widget::Text<'a> {
-    ui::sans(t, 13.0, Weight::Normal, p.text())
+    ui::sans(t, ui::T_UI, Weight::Normal, p.text())
 }
 
 /// A primary button's text, in the colour that reads on the accent.
 fn on_accent<'a>(t: impl text::IntoFragment<'a>, p: &theme::Palette) -> iced::widget::Text<'a> {
-    ui::sans(t, 13.0, Weight::Normal, p.accent_text())
+    ui::sans(t, ui::T_UI, Weight::Normal, p.accent_text())
 }
 
 fn flat<'a>(t: impl text::IntoFragment<'a>, msg: Msg, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
@@ -1019,7 +1019,7 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
     let pr = &state.mesh.profile;
     let body_text = |t: String| -> Element<'a, Message> {
         match m.font_mono {
-            true => ui::mono(t, 13.0, p.text()).into(),
+            true => ui::mono(t, ui::T_UI, p.text()).into(),
             false => ui::sans(t, 14.0, Weight::Normal, p.text()).into(),
         }
     };
@@ -1053,7 +1053,7 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
                 for (label, url) in links {
                     // The full URL shows; it opens only after a confirm (PR6).
                     let line = row![
-                        ui::sans(label, 13.0, Weight::Semibold, p.accent()),
+                        ui::sans(label, ui::T_UI, Weight::Semibold, p.accent()),
                         ui::mono(url.clone(), 11.0, p.text_muted())
                     ]
                     .spacing(10);
@@ -1086,7 +1086,7 @@ fn draw<'a>(m: Model, name: String, session: &'a Session, state: &'a App) -> Ele
                         true => (ui::Icon::Close, format!("Stop{len}"), Msg::Stop),
                         false => (ui::Icon::Play, format!("Play the profile song{len}"), Msg::Play(path.clone())),
                     };
-                    button(ui::icon_text(glyph, t, 13.0, p.accent_text()))
+                    button(ui::icon_text(glyph, t, ui::T_UI, p.accent_text()))
                         .on_press(to(msg))
                         .padding([6, 12])
                         .style(ui_primary(p, l))
@@ -1192,7 +1192,7 @@ pub(crate) fn page<'a>(session: &'a Session, state: &'a App) -> Option<Element<'
     if let Some((ok, what)) = &pr.notice {
         col = col.push(ui::sans(
             what.clone(),
-            13.0,
+            ui::T_UI,
             Weight::Normal,
             if *ok { p.success() } else { p.danger() },
         ));

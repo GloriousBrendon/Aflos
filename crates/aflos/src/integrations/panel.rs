@@ -59,11 +59,11 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
             Trouble::Restarting(why) => format!("{name} stopped ({why}) and is starting again."),
             Trouble::Stopped(why) => format!("{name} stopped: {why}."),
         };
-        let mut col = column![text(why).size(13).color(p.text())].spacing(10);
+        let mut col = column![text(why).size(ui::T_UI).color(p.text())].spacing(10);
         if matches!(trouble, Trouble::Stopped(_)) {
             col = col.push(
                 ui::primary_button(
-                    ui::sans("Restart", 13.0, Weight::Semibold, p.accent_text()),
+                    ui::sans("Restart", ui::T_UI, Weight::Semibold, p.accent_text()),
                     Some(act(Act::Restart(entry.id.clone()))),
                     p,
                     l,
@@ -104,7 +104,7 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
     let confirm = all.confirm_remove.as_deref() == Some(entry.id.as_str());
     let off = button(ui::sans(
         if entry.off { "Turn on" } else { "Turn off" },
-        13.0,
+        ui::T_UI,
         Weight::Normal,
         p.text(),
     ))
@@ -118,7 +118,7 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
         } else {
             format!("Remove {name}")
         },
-        13.0,
+        ui::T_UI,
         Weight::Semibold,
         danger,
     ), Some(act(Act::Remove(entry.id.clone()))), p, l);
@@ -175,9 +175,9 @@ fn settings<'a>(state: &'a App, entry: &'a Entry, live: &'a Live) -> Option<Elem
                     .on_input(move |t| act(Act::SettingDraft(id2.clone(), key2.clone(), t)))
                     .on_submit(save.clone())
                     .padding([8, 10])
-                    .size(13)
+                    .size(ui::T_UI)
                     .style(ui::input_style(p, l));
-                let save = ui::primary_button(ui::sans("Save", 13.0, Weight::Semibold, p.accent_text()), Some(save), p, l);
+                let save = ui::primary_button(ui::sans("Save", ui::T_UI, Weight::Semibold, p.accent_text()), Some(save), p, l);
                 ui::setting_line(label, help, row![field, save].spacing(l.gap()).align_y(iced::Alignment::Center), p)
             }
         });
@@ -195,7 +195,7 @@ fn signed_in<'a>(state: &'a App, network: Network) -> Element<'a, Message> {
     };
     let danger = p.danger();
     column![
-        text("Signed in.").size(13).color(p.text()),
+        text("Signed in.").size(ui::T_UI).color(p.text()),
         ui::danger_button(container(ui::sans(label, 14.0, Weight::Semibold, danger)).center_x(Length::Fill), Some(Message::SignOut(network)), p, l)
             .width(Length::Fill)
             .padding([10, 16]),
@@ -224,7 +224,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
         None => {
             col = col.push(
                 text("Waiting for it to say how to sign in…")
-                    .size(13)
+                    .size(ui::T_UI)
                     .color(p.text_muted()),
             )
         }
@@ -259,19 +259,19 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
                 )
                 .push(
                     text("Scan it with the app on your phone.")
-                        .size(13)
+                        .size(ui::T_UI)
                         .color(p.text()),
                 );
         }
         Some(SignIn::Code { prompt }) => {
             col = col
-                .push(text(prompt.clone()).size(13).color(p.text()))
+                .push(text(prompt.clone()).size(ui::T_UI).color(p.text()))
                 .push(
                     text_input("", &all.code).style(ui::input_style(p, l))
                         .on_input(|c| act(Act::Code(c)))
                         .on_submit(act(Act::Submit(network)))
                         .padding([10, 12])
-                        .size(13),
+                        .size(ui::T_UI),
                 )
                 .push(submit("Continue"));
         }
@@ -286,7 +286,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
                             .on_submit(act(Act::Submit(network)))
                             .secure(f.secret)
                             .padding([10, 12])
-                            .size(13),
+                            .size(ui::T_UI),
                     ]
                     .spacing(6),
                 );
@@ -311,7 +311,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
             );
         }
         Some(SignIn::Failed { error }) => {
-            col = col.push(text(error.clone()).size(13).color(p.danger()))
+            col = col.push(text(error.clone()).size(ui::T_UI).color(p.danger()))
         }
     }
     if let Some(error) = &live.sign_in_error {

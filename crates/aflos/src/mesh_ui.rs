@@ -1075,7 +1075,7 @@ fn field<'a>(label: &'static str, value: &str, on: fn(String) -> Msg, secure: bo
 }
 
 fn link_button<'a>(label: &'static str, msg: Msg, p: &theme::Palette) -> Element<'a, Message> {
-    button(ui::sans(label, 13.0, Weight::Normal, p.accent())).on_press(Message::MeshForm(msg)).padding(0).style(iced::widget::button::text).into()
+    button(ui::sans(label, ui::T_UI, Weight::Normal, p.accent())).on_press(Message::MeshForm(msg)).padding(0).style(iced::widget::button::text).into()
 }
 
 /// Friends → Add friend's field (its label).
@@ -1165,7 +1165,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
     };
 
     let mut body = match m.identity.as_ref().map(|i| i.state) {
-        None => column![title("starting…"), text("Starting Aflos's engine…").size(13).color(p.text())],
+        None => column![title("starting…"), text("Starting Aflos's engine…").size(ui::T_UI).color(p.text())],
         Some(State::Unlocked) => column![],
         Some(State::Locked) if f.forgetting => column![
             title("start over on this device"),
@@ -1173,7 +1173,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
             text(
                 "Its Aflos chats, friends and files kept here go with it. Your WhatsApp and Discord sign-ins stay. If no other device and no backup has this identity, it's gone for good. If another device has it, link this one again from there afterwards, and remove this device's old entry under Linked devices."
             )
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
             row![
                 back(Msg::StartOver(false)),
@@ -1188,7 +1188,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
             title("unlock your identity"),
             // A linked device was also given a device name: that isn't the username.
             text("Your identity's username (the same on all your devices, not this device's name) and this device's own password.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
             field("USERNAME", &f.username, Msg::Username, false),
             field("PASSWORD", &f.password, Msg::Password, true),
@@ -1199,9 +1199,9 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
             let file = f.backup.as_ref().and_then(|b| b.file_name()).map(|n| n.to_string_lossy().into_owned());
             column![
                 title("restore a backup"),
-                text("This install becomes a new device of the identity in the backup.").size(13).color(p.text()),
+                text("This install becomes a new device of the identity in the backup.").size(ui::T_UI).color(p.text()),
                 row![
-                    button(ui::sans("Choose backup file…", 13.0, Weight::Normal, p.text_bright()))
+                    button(ui::sans("Choose backup file…", ui::T_UI, Weight::Normal, p.text_bright()))
                         .on_press(Message::MeshForm(Msg::PickBackup))
                         .padding([8, 12])
                         .style(flat_button_style(p, l)),
@@ -1223,7 +1223,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
                 "Linked to \"{0}\". Each device has its own password: pick one for this one. It can't be recovered either. To unlock Aflos here you'll type the username \"{0}\" and this password.",
                 f.username
             ))
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
             field("PASSWORD FOR THIS DEVICE", &f.password, Msg::Password, true),
             field("PASSWORD AGAIN", &f.confirm, Msg::Confirm, true),
@@ -1233,7 +1233,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         Some(State::None) if f.joining => column![
             title("link to your other device"),
             text("On a device that already has your identity, open Your ID and choose Link a device. Type the code it shows here.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
             field("LINK CODE", &f.link_code, Msg::LinkCode, false),
             field("A NAME FOR THIS DEVICE", &f.device_name, Msg::DeviceName, false),
@@ -1242,7 +1242,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         Some(State::None) if !f.warned => column![
             title("make your identity · 1 of 2"),
             text("No email, no phone number. Pick a username and a password; you'll need both every time Aflos starts.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
             field("USERNAME", &f.username, Msg::Username, false),
             field("PASSWORD", &f.password, Msg::Password, true),
@@ -1260,14 +1260,14 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
                  this identity and everyone who knows it are gone. Write them down somewhere safe.",
                 f.username.trim()
             ))
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
             row![back(Msg::Warned(false)), submit("I understand, create it", true)].spacing(8),
         ],
     }
     .spacing(14);
     if let Some(error) = &f.error {
-        body = body.push(text(error.clone()).size(13).color(p.danger()));
+        body = body.push(text(error.clone()).size(ui::T_UI).color(p.danger()));
     }
 
     container(ui::pane(body.padding(28), 1.0, p, l, state.extras.translucent_panes).max_width(440))
@@ -1284,7 +1284,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     let m = &state.mesh;
     let s = &m.settings;
     let Some(identity) = m.identity.as_ref().filter(|i| i.state == State::Unlocked) else {
-        return text("Aflos isn't open.").size(13).color(p.text_muted()).into();
+        return text("Aflos isn't open.").size(ui::T_UI).color(p.text_muted()).into();
     };
     let note = |func: &str| -> Option<Element<'_, Message>> {
         let (_, ok, message) = s.note.as_ref().filter(|(f, ..)| f == func)?;
@@ -1293,7 +1293,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     let action = |label: &'static str, busy_fn: &'static str, msg: Option<Msg>| {
         let label = if s.busy == Some(busy_fn) { "One moment…" } else { label };
         ui::primary_button(
-            container(ui::sans(label, 13.0, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
+            container(ui::sans(label, ui::T_UI, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
             msg.filter(|_| s.busy.is_none()).map(Message::MeshForm),
             p,
             l,
@@ -1306,7 +1306,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     let mut id = column![
         heading("your id", p),
         text(identity.id.clone().unwrap_or_default()).font(iced::Font::MONOSPACE).size(12).color(p.text_bright()),
-        button(ui::sans(if s.copied { "Copied" } else { "Copy ID" }, 13.0, Weight::Normal, p.text_bright()))
+        button(ui::sans(if s.copied { "Copied" } else { "Copy ID" }, ui::T_UI, Weight::Normal, p.text_bright()))
             .on_press(Message::MeshForm(Msg::CopyId))
             .padding([6, 12])
             .style(flat_button_style(p, l)),
@@ -1326,7 +1326,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         text("Friends and friend codes are on Home, under Friends.")
             .size(12)
             .color(p.text()),
-        button(ui::sans("Open Friends →", 13.0, Weight::Normal, p.accent()))
+        button(ui::sans("Open Friends →", ui::T_UI, Weight::Normal, p.accent()))
             .on_press(Message::ShowFriends(Tab::Online))
             .padding([4, 0])
             .style(flat_button_style(p, l)),
@@ -1336,11 +1336,11 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     // Network: is this device on Aflos, and can it reach another (a test until friends exist).
     let mut network = column![
         heading("network", p),
-        ui::sans(net_line(m.net.as_ref()), 13.0, Weight::Normal, p.text_bright()),
+        ui::sans(net_line(m.net.as_ref()), ui::T_UI, Weight::Normal, p.text_bright()),
         text("To test a connection, copy your ticket and send it to someone on another Aflos; paste theirs below.")
             .size(12)
             .color(p.text()),
-        button(ui::sans(if s.ticket_copied { "Ticket copied" } else { "Copy test ticket" }, 13.0, Weight::Normal, p.text_bright()))
+        button(ui::sans(if s.ticket_copied { "Ticket copied" } else { "Copy test ticket" }, ui::T_UI, Weight::Normal, p.text_bright()))
             .on_press_maybe(s.busy.is_none().then_some(Message::MeshForm(Msg::CopyTicket)))
             .padding([6, 12])
             .style(flat_button_style(p, l)),
@@ -1352,7 +1352,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
     .extend(note("netPing"));
     if let Some(pong) = &s.pong {
         network = network
-            .push(ui::sans(format!("{} answered · {}", pong.name, pong_line(pong)), 13.0, Weight::Normal, p.success()))
+            .push(ui::sans(format!("{} answered · {}", pong.name, pong_line(pong)), ui::T_UI, Weight::Normal, p.success()))
             .push(ui::mono(pong.id.clone(), 11.0, p.text_muted()));
     }
 
@@ -1366,7 +1366,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
             (true, false) => format!("this device · {added}"),
             _ => added,
         };
-        let mut line = row![ui::sans(d.name.clone(), 13.0, Weight::Normal, p.text_bright()), ui::mono(detail, 11.0, p.text_muted())]
+        let mut line = row![ui::sans(d.name.clone(), ui::T_UI, Weight::Normal, p.text_bright()), ui::mono(detail, 11.0, p.text_muted())]
             .spacing(8)
             .align_y(iced::Alignment::Center);
         if !d.this_device {
@@ -1386,12 +1386,12 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
             let until = Local.timestamp_opt(*expires as i64, 0).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
             devices
                 .push(ui::mono_bold(code.clone(), ui::T_2XL, p.text_bright()))
-                .push(text(format!("On the new device, choose \"I already have Aflos\" and type this code. It works once, until {until}.")).size(13).color(p.text()))
+                .push(text(format!("On the new device, choose \"I already have Aflos\" and type this code. It works once, until {until}.")).size(ui::T_UI).color(p.text()))
                 .push(action("Cancel", "linkCancel", Some(Msg::LinkCancel)))
         }
         Some(Linking::Asking(name)) => devices
             .push(ui::sans(format!("Link \"{name}\"?"), 14.0, Weight::Semibold, p.text_bright()))
-            .push(text("It gets your identity, friends and messages. Only say yes if you typed the code on it yourself.").size(13).color(p.text()))
+            .push(text("It gets your identity, friends and messages. Only say yes if you typed the code on it yourself.").size(ui::T_UI).color(p.text()))
             .push(row![action("Link", "linkConfirm", Some(Msg::LinkConfirm(true))), action("Cancel", "linkCancel", Some(Msg::LinkConfirm(false)))].spacing(8)),
     };
     for func in ["link", "linkStart", "linkConfirm"] {
@@ -1464,7 +1464,7 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
             p,
             l,
         ),
-        button(ui::sans(remove_label, 13.0, Weight::Semibold, p.danger()))
+        button(ui::sans(remove_label, ui::T_UI, Weight::Semibold, p.danger()))
             .on_press_maybe(
                 (s.busy.is_none() && !s.remove_password.is_empty())
                     .then_some(Message::MeshForm(Msg::RemoveIdentity))
@@ -1505,7 +1505,7 @@ fn add_view(state: &App) -> Element<'_, Message> {
     let action = |label: &'static str, busy_fn: &'static str, msg: Option<Msg>| {
         let label = if s.busy == Some(busy_fn) { "One moment…" } else { label };
         ui::primary_button(
-            container(ui::sans(label, 13.0, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
+            container(ui::sans(label, ui::T_UI, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
             msg.filter(|_| s.busy.is_none()).map(Message::MeshForm),
             p,
             l,
@@ -1675,7 +1675,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
     };
     let line = |name: String, detail: String| {
         // Fills the row and wraps, so the buttons beside it always fit.
-        column![ui::sans(name, 13.0, Weight::Semibold, p.text_bright()), ui::mono(detail, 11.0, p.text_muted())]
+        column![ui::sans(name, ui::T_UI, Weight::Semibold, p.text_bright()), ui::mono(detail, 11.0, p.text_muted())]
             .spacing(2)
             .width(Length::Fill)
     };
@@ -1683,7 +1683,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
     let tab = state.mesh.tab;
     let tab_button = |label: String, t: Tab| {
         let on = tab == t;
-        let label = ui::sans(label, 13.0, if on { Weight::Semibold } else { Weight::Normal }, if on { p.text_bright() } else { p.text() });
+        let label = ui::sans(label, ui::T_UI, if on { Weight::Semibold } else { Weight::Normal }, if on { p.text_bright() } else { p.text() });
         let b = ui::row_button(label, Message::ShowFriends(t), on, p, &state.layout).width(Length::Shrink).padding([4, 12]);
         if t == Tab::Add { b.style(flat_button_style(p, l)) } else { b }
     };
@@ -1700,9 +1700,9 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         tab_button("All".into(), Tab::All),
         tab_button(pending, Tab::Pending),
         tab_button("Blocked".into(), Tab::Blocked),
-        ui::primary_button(ui::sans("Add friend", 13.0, Weight::Semibold, p.accent_text()), Some(Message::ShowFriends(Tab::Add)), p, &state.layout)
+        ui::primary_button(ui::sans("Add friend", ui::T_UI, Weight::Semibold, p.accent_text()), Some(Message::ShowFriends(Tab::Add)), p, &state.layout)
             .padding([4, 12]),
-        button(ui::sans("Your profile", 13.0, Weight::Normal, p.accent()))
+        button(ui::sans("Your profile", ui::T_UI, Weight::Normal, p.accent()))
             .on_press(Message::Profile(crate::profile_ui::Msg::Edit))
             .padding([4, 10])
             .style(flat_button_style(p, l)),
@@ -1786,7 +1786,7 @@ fn friends_view(state: &App) -> Element<'_, Message> {
         _ => None,
     };
     if let Some(empty) = empty {
-        col = col.push(ui::sans(empty, 13.0, Weight::Normal, p.text_muted()));
+        col = col.push(ui::sans(empty, ui::T_UI, Weight::Normal, p.text_muted()));
     }
     if listing && social.friends.is_empty() {
         col = col.push(button(ui::sans("Add friend →", 12.0, Weight::Normal, p.accent())).on_press(Message::ShowFriends(Tab::Add)).padding([4, 10]).style(flat_button_style(p, l)));

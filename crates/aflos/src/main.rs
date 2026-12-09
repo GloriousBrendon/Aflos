@@ -418,6 +418,8 @@ struct Session {
     editing: Option<String>,
     /// Who's typing, per room.
     typing: HashMap<OwnedRoomId, Vec<String>>,
+    /// Why the open room's messages didn't load (shown in place, with Retry).
+    load_error: Option<String>,
     /// Downloaded images by media key; `None` while loading.
     images: HashMap<String, Option<iced::widget::image::Handle>>,
     /// An integration chat's older pages (P3): the chat, the pages loaded so
@@ -723,6 +725,7 @@ impl Session {
             web_marks: HashMap::new(),
             editing: None,
             typing: HashMap::new(),
+            load_error: None,
             images: HashMap::new(),
             overlay: None,
             overlay_anim: iced::animation::Animation::new(true),
@@ -2122,10 +2125,27 @@ fn front_form(state: &App) -> Option<(&'static str, &'static str)> {
     mesh_ui::first_field(state).or_else(|| mesh_spaces::first_field(&state.mesh))
 }
 
+/// The pane a message's widget sits in. A tile's `mouse_area` never sees a
+/// click its button, input or scroller took, so these focus it instead.
+fn pane_of(message: &Message) -> Option<Pane> {
+    use Message as M;
+    Some(match message {
+        M::SpaceSelected(..) | M::MeshSpaceSelected(..) | M::ToggleFolder(..) => Pane::Rail,
+        M::HomeFilter(..) | M::ToggleArchived => Pane::Channels,
+        M::ComposerEdit(..) | M::ToggleEmoji | M::PickAttachment | M::SendMessage | M::TimelineScrolled(..)
+        | M::ReplyTo(..) | M::ToggleReactPicker(..) | M::VoiceToggle(..) | M::VoiceSeek(..) => Pane::Chat,
+        M::SearchQuery(..) | M::SearchEverywhere(..) | M::SearchRun | M::ThreadName(..) | M::ThreadText(..) => Pane::Members,
+        _ => return None,
+    })
+}
+
 fn step(state: &mut App, message: Message) -> Task<Message> {
     // Clock ticks change nothing the shell shows: skip the snapshot.
     let clock = matches!(message, Message::Frame(_) | Message::Tick | Message::MediaTick);
     let before = (!clock).then(|| Marks::of(state)).flatten();
+    if let (Some(pane), Screen::LoggedIn(session)) = (pane_of(&message), &mut state.screen) {
+        session.focused = pane;
+    }
     let task = handle(state, message);
     if let (Some(before), Some(after)) = (before, Marks::of(state).filter(|_| !clock)) {
         start_motion(state, &before, &after);
@@ -2323,6 +2343,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.focused = Pane::Chat;
             session.timeline.clear();
             session.members.clear();
+            session.load_error = None;
             // Side panes belong to the chat that was open (none is a Matrix room's).
             (session.pins, session.search, session.threads) = (None, None, None);
             session.show_settings = false;
@@ -2362,7 +2383,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                         }
                         return Task::batch(tasks);
                     }
-                    Err(err) => session.toast(ToastKind::Error, format!("Failed to load messages: {err}")),
+                    Err(err) => session.load_error = Some(err.to_string()),
                 }
             }
             Task::none()
@@ -5667,16 +5688,16 @@ fn invite_card<'a>(room: &RoomSummary, p: &'a theme::Palette, l: &theme::Layout)
         column![
             ui::sans(format!("You're invited to {}", room.name), ui::T_LG, Weight::Semibold, p.text_bright()),
             text(format!("Accept to join this {what} and read it, or decline to drop the invite."))
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text_muted()),
             row![
                 ui::primary_button(
-                    ui::sans("Accept", 13.0, Weight::Semibold, p.accent_text()),
+                    ui::sans("Accept", ui::T_UI, Weight::Semibold, p.accent_text()),
                     Some(Message::PendingAccept(room.id.clone())),
                     p,
                     l,
                 ),
-                button(text("Decline").size(13))
+                button(text("Decline").size(ui::T_UI))
                     .on_press(Message::PendingIgnore(room.id.clone()))
                     .padding([6, 12])
                     .style(flat_button_style(p, l)),
@@ -5717,6 +5738,8 @@ fn initials(name: &str) -> String {
 }
 
 /// How far a live message and a toast rise as they come in.
+/// A pause this long splits one author's messages into two groups.
+const GROUP_GAP_MS: u64 = 5 * 60 * 1000;
 const ENTER_RISE: f32 = 8.0;
 
 /// How far the chat panes slide on a space switch, and settings rise as they swap in.
@@ -5784,6 +5807,10 @@ fn top_bar<'a>(
         crumb = crumb
             .push(ui::mono("/", 12.0, p.text_muted()))
             .push(ui::mono(room_label(room), 12.0, p.text_bright()));
+    } else if let Some(chat) = &session.web_chat {
+        crumb = crumb
+            .push(ui::mono("/", 12.0, p.text_muted()))
+            .push(ui::mono(chat.name.as_str(), 12.0, p.text_bright()));
     }
 
     // Compact per-platform status dots: green = fully connected, yellow =
@@ -5791,10 +5818,7 @@ fn top_bar<'a>(
     // network on the Accounts page, which starts linking it if it's down.
     let mut chips = row![].spacing(6).align_y(iced::Alignment::Center);
     // Matrix: logged in or not.
-    let mx = session.my_profile.as_ref().map_or(Health::Off, |p| {
-        let _ = p;
-        Health::On
-    });
+    let mx = if session.my_profile.is_some() { Health::On } else { Health::Off };
     chips = chips.push(connection_chip(Network::Matrix, mx, p));
     let health = |link: &accounts::Link| match link {
         accounts::Link::Linked { .. } => Health::On,
@@ -5833,7 +5857,7 @@ fn top_bar<'a>(
             ui::primary_button(
                 row![
                     ui::icon(ui::Icon::UserPlus, 15.0, p.accent_text()),
-                    ui::sans("add friend", 13.0, Weight::Semibold, p.accent_text()),
+                    ui::sans("add friend", ui::T_UI, Weight::Semibold, p.accent_text()),
                 ]
                 .spacing(6)
                 .align_y(iced::Alignment::Center),
@@ -6022,7 +6046,7 @@ fn rail_badge<'a>(tile: Element<'a, Message>, count: u64, p: &theme::Palette) ->
         });
     stack![
         tile,
-        container(badge).width(52).height(50).align_x(iced::Alignment::End).align_y(iced::Alignment::End),
+        container(badge).width(Length::Fill).height(Length::Fill).align_x(iced::Alignment::End).align_y(iced::Alignment::End),
     ]
     .into()
 }
@@ -6414,7 +6438,10 @@ fn user_panel<'a>(
             .my_profile
             .as_ref()
             .map(|me| (me.display_name.clone(), me.user_id.to_string()))
-            .unwrap_or_else(|| (session.mesh_name.clone().unwrap_or_else(|| "…".to_string()), String::new())),
+            .unwrap_or_else(|| match session.mesh_name.clone() {
+                Some(name) => (name, String::new()),
+                None => ("Set up".to_string(), "your profile".to_string()),
+            }),
     };
     // In an integration's voice room, the buttons drive that; otherwise Matrix calls.
     let (muted, deafened) = match voice {
@@ -6485,7 +6512,7 @@ fn user_panel<'a>(
         ),
         // Clipped so a long MXID can't run under the buttons.
         container(
-            column![ui::sans(name, 13.0, Weight::Semibold, p.text_bright()), sub.wrapping(text::Wrapping::None)]
+            column![ui::sans(name, ui::T_UI, Weight::Semibold, p.text_bright()).wrapping(text::Wrapping::None), sub.wrapping(text::Wrapping::None)]
                 .spacing(1),
         )
         .width(Length::Fill)
@@ -6682,7 +6709,7 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         let mut header = row![
             ui::icon(if room.is_direct { ui::Icon::At } else { ui::Icon::Hash }, 18.0, p.text_muted()),
             ui::sans(&room.name, ui::T_LG, Weight::Semibold, p.text_bright()),
-            text(topic).size(13).color(p.text_muted()).width(Length::Fill),
+            text(topic).size(ui::T_UI).color(p.text_muted()).width(Length::Fill),
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
@@ -6869,7 +6896,7 @@ fn composer<'a>(
         let mut list = column![].spacing(0);
         for c in commands.iter().filter(|c| c.name.starts_with(typed.trim())).take(8) {
             list = list.push(
-                button(row![ui::sans(format!("/{}", c.name), 13.0, Weight::Semibold, p.text_bright()), ui::mono(format!("{} · {}", c.app, c.description), 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
+                button(row![ui::sans(format!("/{}", c.name), ui::T_UI, Weight::Semibold, p.text_bright()), ui::mono(format!("{} · {}", c.app, c.description), 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
                     .on_press(Message::CommandPick(c.id.clone()))
                     .width(Length::Fill)
                     .padding([4, 8])
@@ -6890,7 +6917,7 @@ fn composer<'a>(
         let mut list = column![].spacing(0);
         for s in session.suggestions.iter().take(8) {
             list = list.push(
-                button(row![ui::sans(&s.label, 13.0, Weight::Semibold, p.text_bright()), ui::mono(&s.detail, 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
+                button(row![ui::sans(&s.label, ui::T_UI, Weight::Semibold, p.text_bright()), ui::mono(&s.detail, 11.0, p.text_muted())].spacing(8).align_y(iced::Alignment::Center))
                     .on_press(Message::Suggested(s.insert.clone()))
                     .width(Length::Fill)
                     .padding([4, 8])
@@ -6994,7 +7021,7 @@ fn composer<'a>(
     )
     .push(
         row![
-            typing_line(typing, p),
+            typing_line(typing, session.web_chat.as_ref().map_or(Network::Matrix, |c| c.network), p),
             Space::new().width(Length::Fill),
             ui::mono("Enter send · Shift+Enter new line", 11.0, p.text_muted()),
         ],
@@ -7015,7 +7042,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
         grid = grid.push(
             text_input("Search emoji and stickers", &session.pick_query).style(ui::input_style(p, l))
                 .on_input(Message::PickQuery)
-                .size(13)
+                .size(ui::T_UI)
                 .padding([4, 8])
                 .width(Length::Fixed(300.0)),
         );
@@ -7102,10 +7129,10 @@ fn member_pane<'a>(session: &'a Session, p: &theme::Palette, tags: bool) -> Elem
             container(
                 row![
                     ui::avatar(&member.display_name, picture(session, member.avatar.as_ref()), 32.0, fill, p, None),
-                    ui::sans(&member.display_name, 13.0, Weight::Medium, p.text_bright())
+                    ui::sans(&member.display_name, ui::T_UI, Weight::Medium, p.text_bright())
                         .width(Length::Fill),
-                    ui::mono(if tags { member.network.tag() } else { "" }, 10.0, net),
                 ]
+                .push(tags.then(|| ui::mono(member.network.tag(), 10.0, net)))
                 .spacing(10)
                 .align_y(iced::Alignment::Center),
             )
@@ -7136,7 +7163,7 @@ fn share_picker<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let head = row![
-        ui::sans("Share your screen", 13.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+        ui::sans("Share your screen", ui::T_UI, Weight::Semibold, p.text_bright()).width(Length::Fill),
         button(text("Cancel").size(12)).on_press(cancel).padding([4, 10]).style(flat_button_style(p, l)),
     ]
     .align_y(iced::Alignment::Center);
@@ -7251,13 +7278,13 @@ fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette, l: &theme::Layout
     match call.state {
         CallUiState::IncomingRinging => {
             controls = controls
-                .push(ui::primary_button(text("Accept").size(13), None, palette, l).on_press(Message::AcceptCall).padding(8));
+                .push(ui::primary_button(text("Accept").size(ui::T_UI), None, palette, l).on_press(Message::AcceptCall).padding(8));
             controls = controls
-                .push(ui::danger_button(text("Decline").size(13), None, palette, l).on_press(Message::HangUp).padding(8));
+                .push(ui::danger_button(text("Decline").size(ui::T_UI), None, palette, l).on_press(Message::HangUp).padding(8));
         }
         _ => {
             controls = controls
-                .push(ui::danger_button(text("Hang up").size(13), None, palette, l).on_press(Message::HangUp).padding(8));
+                .push(ui::danger_button(text("Hang up").size(ui::T_UI), None, palette, l).on_press(Message::HangUp).padding(8));
         }
     }
 
@@ -7347,10 +7374,21 @@ fn timeline_view<'a>(
     x: &theme::Extras,
     p: &'a theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
+    if let (Some(err), Some(room), true) = (&session.load_error, &session.selected_room, session.timeline.is_empty()) {
+        let retry = ui::primary_button(ui::sans("Retry", ui::T_UI, Weight::Medium, p.accent_text()), Some(Message::RoomSelected(room.clone())), p, l);
+        return container(
+            column![ui::sans(format!("Couldn't load messages: {err}"), ui::T_UI, Weight::Normal, p.text_muted()), retry]
+                .spacing(l.gap())
+                .align_x(iced::Alignment::Center),
+        )
+        .center(Length::Fill)
+        .into();
+    }
     let tags = x.show_network_tags;
     let mut list = column![].spacing(if density == theme::Density::Cozy { 4 } else { 2 });
     let mut previous_day: Option<chrono::NaiveDate> = None;
     let mut previous_sender: Option<&OwnedUserId> = None;
+    let mut previous_ms = 0u64;
 
     // A message that just arrived rises 8 px and fades in.
     let (m, now) = motion::clock();
@@ -7365,6 +7403,11 @@ fn timeline_view<'a>(
         let local: Option<DateTime<Local>> =
             Local.timestamp_millis_opt(message.timestamp_ms as i64).single();
 
+        // A pause of 5 minutes starts a new group, as a new author does.
+        if message.timestamp_ms.saturating_sub(previous_ms) > GROUP_GAP_MS {
+            previous_sender = None;
+        }
+        previous_ms = message.timestamp_ms;
         let mut day_changed = false;
         if let Some(local) = local {
             let day = local.date_naive();
@@ -7516,8 +7559,8 @@ fn bubble_row<'a>(
     });
     if first && !mine {
         let who: Element<'_, Message> = match people::sender(message) {
-            Some(who) => people::name(ui::sans(&message.sender_name, 13.0, Weight::Semibold, own_color(message, net)), who),
-            None => ui::sans(&message.sender_name, 13.0, Weight::Semibold, own_color(message, net)).into(),
+            Some(who) => people::name(ui::sans(&message.sender_name, ui::T_UI, Weight::Semibold, own_color(message, net)), who),
+            None => ui::sans(&message.sender_name, ui::T_UI, Weight::Semibold, own_color(message, net)).into(),
         };
         let mut name = row![who].spacing(8);
         if x.show_network_tags {
@@ -7606,7 +7649,7 @@ fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: 
                         None => Message::Noop,
                     }
                 })
-                .text_size(13)
+                .text_size(ui::T_UI)
                 .padding([5, 8]);
                 if !placeholder.is_empty() {
                     menu = menu.placeholder(placeholder.clone());
@@ -7629,7 +7672,7 @@ fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: 
             };
             let fill = if c.disabled { theme::alpha(fill, 0.5) } else { fill };
             line = line.push(
-                button(text(label).size(13).color(fg))
+                button(text(label).size(ui::T_UI).color(fg))
                     .on_press_maybe(press)
                     .padding([5, 12])
                     .style({
@@ -7660,14 +7703,14 @@ fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) 
                     })
                     .placeholder(field.placeholder.clone())
                     .width(Length::Fill)
-                    .text_size(13),
+                    .text_size(ui::T_UI),
                 )
             }
-            _ => text_input(&field.placeholder, value).style(ui::input_style(p, l)).on_input(move |v| Message::FormValue(i, v)).on_submit(Message::FormSubmit).size(13).padding([6, 8]).into(),
+            _ => text_input(&field.placeholder, value).style(ui::input_style(p, l)).on_input(move |v| Message::FormValue(i, v)).on_submit(Message::FormSubmit).size(ui::T_UI).padding([6, 8]).into(),
         });
     }
     let ready = form.fields.iter().zip(&form.values).all(|(f, v)| !f.required || !v.trim().is_empty());
-    col = col.push(ui::primary_button(ui::sans("Submit", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::FormSubmit), p, l));
+    col = col.push(ui::primary_button(ui::sans("Submit", ui::T_UI, Weight::Semibold, p.accent_text()), ready.then_some(Message::FormSubmit), p, l));
     // Holds typed input: only its ✕ or Esc closes it.
     ui::modal(scrollable(col).height(Length::Shrink), theme::MODAL_MD, ui::Place::Center, Some(Message::FormClose), false, p, l)
 }
@@ -7804,7 +7847,7 @@ fn message_content<'a>(
             col = col.push(file_figure(info, p, l));
         }
         MessageKind::Undecryptable => {
-            col = col.push(text(&message.body).size(13).color(p.warning()));
+            col = col.push(text(&message.body).size(ui::T_UI).color(p.warning()));
         }
         MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p, l)),
         MessageKind::Poll(poll) => col = col.push(poll_view(poll, message.web_id.as_deref(), p, l)),
@@ -7886,6 +7929,13 @@ fn message_content<'a>(
         // (`bubble_row`), so it never covers a voice note's controls.
         return col.into();
     }
+    // The hovered row gets a faint fill.
+    let (lit, hover, radius) = (session.hovered.as_deref() == Some(id), p.hover(), l.control_radius());
+    let col = container(col).style(move |_| container::Style {
+        background: lit.then(|| hover.into()),
+        border: iced::border::rounded(radius),
+        ..container::Style::default()
+    });
     let mut layers = stack![col];
     if let Some(bar) = hover_bar(message, id, session, p, l) {
         layers = layers.push(
@@ -7993,7 +8043,7 @@ fn quote_block<'a>(quote: &'a aflos_core::Quote, p: &theme::Palette, l: &theme::
     container(
         column![
             ui::sans(&quote.author, 12.0, Weight::Semibold, p.accent()),
-            text(line).size(13).color(p.text_muted()),
+            text(line).size(ui::T_UI).color(p.text_muted()),
         ]
         .spacing(2),
     )
@@ -8514,8 +8564,8 @@ fn file_figure<'a>(info: &'a aflos_core::FileInfo, p: &theme::Palette, l: &theme
     let label = row![
         ui::icon(ui::Icon::Paperclip, 16.0, p.accent()),
         column![
-            ui::sans(&info.name, 13.0, Weight::Semibold, p.text_bright()),
-            ui::mono(format!("{}{size} · tap to open", info.kind), 11.0, p.text_muted()),
+            ui::sans(&info.name, ui::T_UI, Weight::Semibold, p.text_bright()),
+            ui::mono(format!("{}{size} · Click to open", info.kind), 11.0, p.text_muted()),
         ]
         .spacing(2),
     ]
@@ -8544,7 +8594,7 @@ fn human_size(bytes: u64) -> String {
 }
 
 /// "alice is typing…" under the composer.
-fn typing_line<'a>(names: &[String], p: &theme::Palette) -> Element<'a, Message> {
+fn typing_line<'a>(names: &[String], network: Network, p: &theme::Palette) -> Element<'a, Message> {
     let verb = match names.len() {
         0 => return Space::new().into(),
         1 => " is typing…",
@@ -8559,7 +8609,7 @@ fn typing_line<'a>(names: &[String], p: &theme::Palette) -> Element<'a, Message>
     let (m, now) = motion::clock();
     let dots = theme::alpha(p.text_muted(), motion::pulse(&m.layers, now));
     let verb = verb.trim_end_matches('…');
-    row![ui::mono(who, 11.0, net_color(Network::Matrix, p)), ui::mono(verb, 11.0, p.text_muted()), ui::mono("…", 11.0, dots)].into()
+    row![ui::mono(who, 11.0, net_color(network, p)), ui::mono(verb, 11.0, p.text_muted()), ui::mono("…", 11.0, dots)].into()
 }
 
 fn day_label(day: chrono::NaiveDate) -> String {
@@ -8583,10 +8633,10 @@ fn verification_banner<'a>(
                 .size(14)
                 .color(palette.text()),
             row![
-                ui::primary_button(text("Accept").size(13), None, palette, l)
+                ui::primary_button(text("Accept").size(ui::T_UI), None, palette, l)
                     .on_press(Message::AcceptVerification)
                     .padding(8),
-                ui::danger_button(text("Decline").size(13), None, palette, l)
+                ui::danger_button(text("Decline").size(ui::T_UI), None, palette, l)
                     .on_press(Message::CancelVerification)
                     .padding(8),
             ]
@@ -8598,7 +8648,7 @@ fn verification_banner<'a>(
             text("Verification accepted — waiting for the other device...")
                 .size(14)
                 .color(palette.text()),
-            button(text("Cancel").size(13)).style(flat_button_style(palette, l))
+            button(text("Cancel").size(ui::T_UI)).style(flat_button_style(palette, l))
                 .on_press(Message::CancelVerification)
                 .padding(8),
         ]
@@ -8623,10 +8673,10 @@ fn verification_banner<'a>(
                     .color(palette.text()),
                 emoji_row,
                 row![
-                    ui::primary_button(text("They match").size(13), None, palette, l)
+                    ui::primary_button(text("They match").size(ui::T_UI), None, palette, l)
                         .on_press(Message::ConfirmVerification)
                         .padding(8),
-                    ui::danger_button(text("They don't match").size(13), None, palette, l)
+                    ui::danger_button(text("They don't match").size(ui::T_UI), None, palette, l)
                         .on_press(Message::CancelVerification)
                         .padding(8),
                 ]
@@ -8676,7 +8726,7 @@ fn apply_audio_devices(session: &Session) {
 /// Microphone / speaker pickers for the settings screen.
 fn audio_view<'a>(session: &'a Session, palette: &'a theme::Palette) -> Element<'a, Message> {
     let mic = row![
-        text("Microphone").size(13).width(Length::Fixed(90.0)).color(palette.text()),
+        text("Microphone").size(ui::T_UI).width(Length::Fixed(90.0)).color(palette.text()),
         pick_list(
             session.input_devices.clone(),
             Some(session.selected_input.clone()),
@@ -8688,7 +8738,7 @@ fn audio_view<'a>(session: &'a Session, palette: &'a theme::Palette) -> Element<
     .align_y(iced::Alignment::Center);
 
     let speaker = row![
-        text("Speaker").size(13).width(Length::Fixed(90.0)).color(palette.text()),
+        text("Speaker").size(ui::T_UI).width(Length::Fixed(90.0)).color(palette.text()),
         pick_list(
             session.output_devices.clone(),
             Some(session.selected_output.clone()),
@@ -8759,7 +8809,7 @@ fn update_footer<'a>(
         Updating::Available(release) => {
             let label = ui::sans(
                 format!("Update to {}", release.version),
-                13.0,
+                ui::T_UI,
                 Weight::Semibold,
                 p.accent_text(),
             );
@@ -9289,7 +9339,7 @@ fn token_row<'a>(
             ui::mono(key, 12.0, p.text_bright()).width(120),
             chip,
             ui::mono(theme::to_hex(color), 12.0, p.text()).width(80),
-            text(used_for).size(13).color(p.text_muted()).width(Length::Fill),
+            text(used_for).size(ui::T_UI).color(p.text_muted()).width(Length::Fill),
             ui::mono(tag, 12.0, tag_color),
         ]
         .spacing(12)
@@ -9319,7 +9369,7 @@ fn color_editor<'a>(edit: &'a ColorEdit, derived: bool, p: &'a theme::Palette, l
     };
     let valid = theme::valid_hex(&edit.hex).is_some();
     let mut actions = row![
-        text_input("#rrggbb", &edit.hex).style(ui::input_style(p, l)).on_input(Message::ColorHex).font(*ui::MONO).size(13).width(120),
+        text_input("#rrggbb", &edit.hex).style(ui::input_style(p, l)).on_input(Message::ColorHex).font(*ui::MONO).size(ui::T_UI).width(120),
         ui::swatch(theme::from_hsl(edit.hsl), 28.0, 28.0, 6.0),
         ui::mono(if valid { "" } else { "not a #rrggbb color" }, 12.0, p.warning()).width(Length::Fill),
     ]
@@ -9511,14 +9561,14 @@ fn rice_export<'a>(state: &'a App) -> Element<'a, Message> {
         .height(Length::Fill),
         row![
             ui::primary_button(
-                container(ui::sans("Export theme", 13.0, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
+                container(ui::sans("Export theme", ui::T_UI, Weight::Semibold, p.accent_text())).center_x(Length::Fill),
                 Some(Message::ExportTheme),
                 p,
                 l,
             )
             .width(Length::Fill),
             ui::not_yet(
-                button(container(ui::sans("Share to #rice-showcase", 13.0, Weight::Normal, p.text_muted())).center_x(Length::Fill))
+                button(container(ui::sans("Share to #rice-showcase", ui::T_UI, Weight::Normal, p.text_muted())).center_x(Length::Fill))
                     .padding([6, 10])
                     .width(Length::Fill)
                     .style(flat_button_style(p, l)),
@@ -9569,9 +9619,9 @@ fn voice_page<'a>(
             p,
         ),
         hotkeys::settings(&mesh.keys, p, l),
-        text(discord).size(13).color(p.text_muted()),
+        text(discord).size(ui::T_UI).color(p.text_muted()),
         text("Aflos calls have no echo cancellation yet: use headphones, or an EasyEffects input preset with an echo canceller.")
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text_muted()),
     ]
     .spacing(20)
@@ -9692,15 +9742,15 @@ fn audio_processing<'a>(
     );
     let test = match mesh.mic_test {
         None => row![
-            button(text("Test my mic").size(13)).style(flat_button_style(p, l))
+            button(text("Test my mic").size(ui::T_UI)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(Some(false))))
                 .padding([4, 10]),
-            button(text("Test and hear myself").size(13)).style(flat_button_style(p, l))
+            button(text("Test and hear myself").size(ui::T_UI)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(Some(true))))
                 .padding([4, 10]),
         ],
         Some(_) => row![
-            button(text("Stop the test").size(13)).style(flat_button_style(p, l))
+            button(text("Stop the test").size(ui::T_UI)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(None)))
                 .padding([4, 10])
         ],
@@ -10076,7 +10126,7 @@ fn add_friend_view<'a>(
         let mut line = row![
             ui::avatar(contact.user_id.localpart(), None, 32.0, color, p, None),
             column![
-                ui::mono(contact.user_id.to_string(), 13.0, p.text_bright()),
+                ui::mono(contact.user_id.to_string(), ui::T_UI, p.text_bright()),
                 text(if contact.incoming { "wants to connect" } else { "invite sent" })
                     .size(11)
                     .color(p.text_muted()),
@@ -10089,17 +10139,17 @@ fn add_friend_view<'a>(
         if contact.incoming {
             line = line
                 .push(
-                    ui::primary_button(ui::sans("Accept", 13.0, Weight::Semibold, p.accent_text()), Some(Message::PendingAccept(contact.room_id.clone())), p, l),
+                    ui::primary_button(ui::sans("Accept", ui::T_UI, Weight::Semibold, p.accent_text()), Some(Message::PendingAccept(contact.room_id.clone())), p, l),
                 )
                 .push(
-                    button(text("Ignore").size(13))
+                    button(text("Ignore").size(ui::T_UI))
                         .on_press(Message::PendingIgnore(contact.room_id.clone()))
                         .padding([6, 12])
                         .style(flat_button_style(p, l)),
                 );
         } else {
             line = line.push(
-                button(text("Cancel").size(13))
+                button(text("Cancel").size(ui::T_UI))
                     .on_press(Message::PendingCancel(contact.room_id.clone(), contact.user_id.clone()))
                     .padding([6, 12])
                     .style(flat_button_style(p, l)),
@@ -10331,9 +10381,9 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette, l: &theme:
         "Reset Secure Backup (old backup becomes unreadable)"
     };
     let setup_btn: Element<'_, Message> = if backup.busy {
-        ui::primary_button(text("Working…").size(13), None, palette, l).padding(8).into()
+        ui::primary_button(text("Working…").size(ui::T_UI), None, palette, l).padding(8).into()
     } else {
-        ui::primary_button(text(setup_label).size(13), None, palette, l)
+        ui::primary_button(text(setup_label).size(ui::T_UI), None, palette, l)
             .on_press(Message::SetupBackup)
             .padding(8)
             .into()
@@ -10341,7 +10391,7 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette, l: &theme:
 
     let mut col = column![
         text("Secure Backup").size(14).color(palette.text_muted()),
-        text(status_text).size(13).color(palette.text()),
+        text(status_text).size(ui::T_UI).color(palette.text()),
         setup_btn,
     ]
     .spacing(8);
@@ -10382,7 +10432,7 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette, l: &theme:
     .spacing(8);
     if !backup.busy {
         restore_row = restore_row.push(
-            ui::primary_button(text("Restore").size(13), None, palette, l)
+            ui::primary_button(text("Restore").size(ui::T_UI), None, palette, l)
                 .on_press(Message::RestoreBackup)
                 .padding(8),
         );
@@ -10635,6 +10685,15 @@ mod tests {
         refresh_motion(&mut app);
         let _ = update(&mut app, Message::FocusPane(Pane::Rail));
         assert!(motion_running(&app), "a border fade runs frames");
+    }
+
+    #[test]
+    fn a_click_inside_a_pane_focuses_it() {
+        let mut app = app();
+        let _ = update(&mut app, Message::FocusPane(Pane::Rail));
+        // The emoji button takes the click before the tile's mouse_area.
+        let _ = update(&mut app, Message::ToggleEmoji);
+        assert_eq!(signed_in(&mut app).focused, Pane::Chat);
     }
 
     #[test]

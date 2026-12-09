@@ -467,7 +467,7 @@ fn call_bar<'a>(
     if call.phase == Phase::Incoming {
         let answer = |label: &'static str, video: bool| {
             ui::primary_button(
-                ui::sans(label, 13.0, Weight::Semibold, p.accent_text()),
+                ui::sans(label, ui::T_UI, Weight::Semibold, p.accent_text()),
                 Some(msg(network, CallAct::Accept(video))),
                 p,
                 l,
@@ -654,7 +654,7 @@ fn ring_bar<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let answer = ui::primary_button(
-        ui::sans("Answer", 13.0, Weight::Semibold, p.accent_text()),
+        ui::sans("Answer", ui::T_UI, Weight::Semibold, p.accent_text()),
         Some(msg(network, CallAct::Join(room.to_owned()))),
         p,
         l,

@@ -230,7 +230,7 @@ pub(crate) fn rail_tiles<'a>(
             let active = session.active_mesh_space.as_deref() == Some(space.id.as_str());
             let face = ui::mono_bold(
                 initials(&space.name),
-                13.0,
+                ui::T_UI,
                 if active { p.text_bright() } else { p.text() },
             );
             let tile = rail_badge(
@@ -266,7 +266,7 @@ pub(crate) fn pane<'a>(
     else {
         let body = container(
             text("You're no longer in this Space.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text_muted()),
         )
         .padding(14)
@@ -812,7 +812,7 @@ fn input<'a>(
 
 /// A row of a label and its buttons, centred.
 fn line<'a>(label: String, p: &theme::Palette) -> iced::widget::Row<'a, Message> {
-    row![ui::sans(label, 13.0, Weight::Normal, p.text()).width(Length::Fill)]
+    row![ui::sans(label, ui::T_UI, Weight::Normal, p.text()).width(Length::Fill)]
         .spacing(6)
         .align_y(iced::Alignment::Center)
 }
@@ -876,12 +876,12 @@ fn members<'a>(
         row = match &m.line {
             Some(l) => row.push(
                 column![
-                    ui::sans(name, 13.0, Weight::Normal, p.text()),
+                    ui::sans(name, ui::T_UI, Weight::Normal, p.text()),
                     ui::mono(l.clone(), 10.0, p.text_muted())
                 ]
                 .width(Length::Fill),
             ),
-            None => row.push(ui::sans(name, 13.0, Weight::Normal, p.text()).width(Length::Fill)),
+            None => row.push(ui::sans(name, ui::T_UI, Weight::Normal, p.text()).width(Length::Fill)),
         };
         if m.role != "member" {
             row = row.push(ui::mono(m.role.clone(), 10.0, p.text_muted()));
@@ -978,7 +978,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
         .spacing(10);
     if space.ended {
         let ended = "The owner ended this Space: nothing in it changes any more.";
-        col = col.push(text(ended).size(13).color(p.text_muted()));
+        col = col.push(text(ended).size(ui::T_UI).color(p.text_muted()));
     }
     let add = |label: &'static str, msg: Msg| act(label, p.accent(), Some(msg), p, l);
     if may.admin {
@@ -1218,7 +1218,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
             );
             col = col.push(
                 row![
-                    text(head).size(13).color(p.text()).width(Length::Fill),
+                    text(head).size(ui::T_UI).color(p.text()).width(Length::Fill),
                     dismiss
                 ]
                 .spacing(6),
