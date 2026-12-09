@@ -23,6 +23,7 @@ fn row_for<'a>(
     session: &Session,
     network: Network,
     chat: &aflos_integration::Chat,
+    tags: bool,
     p: &theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
@@ -35,8 +36,8 @@ fn row_for<'a>(
         session,
         open(network, chat),
         picture.as_deref(),
-        count > 0,
-        count,
+        (count > 0, count),
+        tags,
         p,
         l,
     )
@@ -65,7 +66,7 @@ pub(crate) fn home_rows<'a>(
             .flat_map(|s| &s.chats)
         {
             if !chat.archived {
-                rows.push((chat.last_ms, row_for(session, network, chat, p, l)));
+                rows.push((chat.last_ms, row_for(session, network, chat, state.extras.show_network_tags, p, l)));
             }
         }
     }
@@ -97,13 +98,13 @@ pub(crate) fn section_pane<'a>(
     let found = live.and_then(|live| live.chats.sections.iter().find(|s| s.id == section));
     let name = found.map_or("", |s| s.name.as_str());
     let count = found.map_or(0, |s| s.chats.len());
+    let mut sub = row![].spacing(6);
+    if state.extras.show_network_tags {
+        sub = sub.push(ui::mono(network.tag(), 11.0, p.network(network.spec())));
+    }
     let header = column![
         ui::sans(name, 15.0, Weight::Semibold, p.text_bright()),
-        row![
-            ui::mono(network.tag(), 11.0, p.network(network.spec())),
-            ui::mono(format!("{count} chats"), 11.0, p.text_muted()),
-        ]
-        .spacing(6),
+        sub.push(ui::mono(format!("{count} chats"), 11.0, p.text_muted())),
     ]
     .spacing(4)
     .padding(iced::Padding {
@@ -139,7 +140,7 @@ pub(crate) fn section_pane<'a>(
             }
             for chat in chats {
                 let typing = typing(state, network, &chat.id);
-                list = list.push(row_for(session, network, chat, p, l));
+                list = list.push(row_for(session, network, chat, state.extras.show_network_tags, p, l));
                 if !typing.is_empty() {
                     list = list.push(ui::mono(
                         format!("   {} typing…", typing.join(", ")),
@@ -235,7 +236,7 @@ pub(crate) fn archived<'a>(
         rows.extend(
             chats
                 .into_iter()
-                .map(|(network, chat)| row_for(session, network, chat, p, l)),
+                .map(|(network, chat)| row_for(session, network, chat, state.extras.show_network_tags, p, l)),
         );
     }
     rows

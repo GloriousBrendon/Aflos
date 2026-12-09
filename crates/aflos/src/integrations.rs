@@ -982,7 +982,12 @@ pub(crate) fn rail_tiles<'a>(
     if live.state != Some(State::Online) {
         let why = match &live.trouble {
             Some(Trouble::Stopped(why) | Trouble::Restarting(why)) => format!("{name}: {why}"),
-            None => format!("{name}: not signed in"),
+            // UI-POLISH §10's words, so connecting doesn't read as signed out.
+            None => match live.state {
+                Some(State::SignedOut) => format!("{name}: sign in needed"),
+                Some(State::Offline) => format!("{name}: offline"),
+                _ => format!("{name}: connecting…"),
+            },
         };
         let tile = crate::rail_tile(
             logo(live, 20.0, p.text_muted()),

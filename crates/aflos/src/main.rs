@@ -143,6 +143,9 @@ struct App {
     screen: Screen,
     /// Elapsed seconds driving the animated background.
     rain_time: f32,
+    /// When the background's clock started: `rain_time` is the time since,
+    /// so a late tick doesn't slow it down.
+    rain_start: std::time::Instant,
     /// The window reports a zero size: minimised. The background stops.
     minimized: bool,
     /// The window is being dragged (`WINDOW_MOVED_MS` is recent). The
@@ -600,6 +603,16 @@ struct BackupUi {
 }
 
 impl Session {
+    /// Closes every dialog drawn over the shell, before another opens: only
+    /// the first one set is drawn, so one left behind would hide the new one,
+    /// or surface later.
+    // ponytail: ten Options, not UI-POLISH §3.1's single Overlay slot (phase 3).
+    fn close_overlays(&mut self) {
+        (self.card, self.person_menu, self.lightbox) = (None, None, None);
+        (self.add_friend, self.join_server, self.create_menu) = (None, None, false);
+        (self.form, self.jump, self.new_chat, self.forwarding) = (None, None, None, None);
+    }
+
     fn new(client: Option<Arc<AflosClient>>) -> Self {
         Self {
             client,
@@ -1682,6 +1695,7 @@ fn boot() -> (App, Task<Message>) {
         matrix_login: LoginForm::default(),
         screen,
         rain_time: 0.0,
+        rain_start: std::time::Instant::now(),
         minimized: false,
         moving: false,
         drop_hover: false,
@@ -2070,6 +2084,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.focused = Pane::Chat;
             session.timeline.clear();
             session.members.clear();
+            // Side panes belong to the chat that was open (none is a Matrix room's).
+            (session.pins, session.search, session.threads) = (None, None, None);
             session.status = None;
             session.show_settings = false;
             // An invite can't be read until it's accepted (the server says 403).
@@ -2549,7 +2565,9 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             if command.options.is_empty() {
                 state.integrations.send(*network, aflos_integration::Cmd::RunCommand { chat: chat.clone(), command: id, options: Vec::new() });
             } else {
-                session.form = Some(FormState::for_command(*network, chat.clone(), command));
+                let form = FormState::for_command(*network, chat.clone(), command);
+                session.close_overlays();
+                session.form = Some(form);
             }
             session.message_draft = text_editor::Content::new();
             Task::none()
@@ -2635,6 +2653,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 multi.choices = ["no", "yes"].map(|v| aflos_integration::Choice { value: v.into(), label: v.into(), description: String::new() }).to_vec();
                 multi.value = "no".into();
                 let fields = vec![field("question", "Question", "short", true), field("options", "Options, one per line (2 to 10)", "paragraph", true), multi];
+                session.close_overlays();
                 session.form = Some(FormState::new(Network::Mesh, FormFor::MeshPoll(chat.id), "New poll".into(), fields));
             }
             Task::none()
@@ -3154,6 +3173,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         Message::Keys(msg) => hotkeys::update(state, msg),
         Message::OpenCreate => {
             if let Screen::LoggedIn(session) = &mut state.screen {
+                session.close_overlays();
                 session.create_menu = true;
             }
             Task::none()
@@ -3172,8 +3192,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            session.create_menu = false;
-            session.jump = None;
+            session.close_overlays();
             session.join_server = Some(JoinServer {
                 network,
                 ..JoinServer::default()
@@ -3317,8 +3336,8 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::Tick => {
-            // Advance the background animation (~15 fps).
-            state.rain_time += 0.066;
+            // Advance the background animation (ticks ~15 fps, however late they come).
+            state.rain_time = state.rain_start.elapsed().as_secs_f32();
             Task::none()
         }
         Message::EnsureBackupFinished(result) => {
@@ -3567,27 +3586,26 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 return update(state, back);
             }
             if let Screen::LoggedIn(session) = &mut state.screen {
-                if mesh_spaces::close_form(&mut state.mesh) || mesh_ui::close_dialog(&mut state.mesh) {
-                } else if session.card.is_some() {
-                    session.card = None;
-                } else if session.person_menu.is_some() {
-                    session.person_menu = None;
-                } else if session.lightbox.is_some() {
-                    session.lightbox = None;
-                } else if session.new_chat.is_some() {
-                    session.new_chat = None;
+                // The dialog that's drawn goes first, so this follows session_view's order.
+                let overlay = session.card.is_some()
+                    || session.person_menu.is_some()
+                    || session.lightbox.is_some()
+                    || session.add_friend.is_some()
+                    || session.join_server.is_some()
+                    || session.create_menu
+                    || session.form.is_some()
+                    || session.jump.is_some()
+                    || session.new_chat.is_some()
+                    || session.forwarding.is_some();
+                if mesh_spaces::close_form(&mut state.mesh)
+                    || mesh_ui::close_dialog(&mut state.mesh)
+                    || profile_ui::close_dialog(&mut state.mesh.profile)
+                {
+                } else if overlay {
+                    // At most one is set (close_overlays runs on every open).
+                    session.close_overlays();
                 } else if session.confirm_delete.is_some() {
                     session.confirm_delete = None;
-                } else if session.add_friend.is_some() {
-                    session.add_friend = None;
-                } else if session.join_server.is_some() {
-                    session.join_server = None;
-                } else if session.create_menu {
-                    session.create_menu = false;
-                } else if session.jump.is_some() {
-                    session.jump = None;
-                } else if session.forwarding.is_some() {
-                    session.forwarding = None;
                 } else if session.reacting.is_some() {
                     session.reacting = None;
                 } else if session.replying.is_some() {
@@ -3681,6 +3699,15 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             session.int_friends = None;
             session.recording = None;
             session.commands = None;
+            // Side panes stay only for a chat they lead to: a search hit, one
+            // of the threads listed; else they'd show the last chat's.
+            let (net, id) = (channel.network, channel.id.as_str());
+            session.pins = session.pins.take().filter(|x| x.network == net && x.chat == id);
+            session.search = session.search.take().filter(|x| x.network == net && (x.everywhere || x.chat == id));
+            session.threads = session
+                .threads
+                .take()
+                .filter(|x| x.network == net && (x.chat == id || x.list.iter().any(|t| t.id == id)));
             session.web_chat = Some(channel);
             (session.hovered, session.reacting, session.replying, session.editing) = (None, None, None, None);
             (session.mesh_mine, session.mesh_editable, session.web_marks) = Default::default();
@@ -3763,6 +3790,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::OpenJump => {
             if let Screen::LoggedIn(session) = &mut state.screen {
+                session.close_overlays();
                 session.jump = Some(String::new());
                 return iced::widget::operation::focus(iced::widget::Id::new(JUMP_INPUT));
             }
@@ -4150,6 +4178,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             {
                 clients!(state).fetch_media(full);
             }
+            session.close_overlays();
             session.lightbox = Some((key, full));
             Task::none()
         }
@@ -4167,6 +4196,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::NewChatOpen(network) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
+                session.close_overlays();
                 session.new_chat = Some(NewChat {
                     network,
                     ..NewChat::default()
@@ -4253,6 +4283,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
         }
         Message::ForwardStart(id) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
+                session.close_overlays();
                 session.forwarding = Some((id, String::new()));
             }
             iced::widget::operation::focus(iced::widget::Id::new(FORWARD_INPUT))
@@ -4346,7 +4377,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
             let Screen::LoggedIn(session) = &mut state.screen else {
                 return Task::none();
             };
-            session.jump = None;
+            session.close_overlays();
             session.add_friend = Some(AddFriend::default());
             Task::batch([
                 load_pending(session.client.clone()),
@@ -5088,31 +5119,74 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
         let shell = column![top_bar(session, guild, integrations::links(state), p, l, x.translucent_panes), panes]
             .spacing(l.gaps_out)
             .padding(l.gaps_out);
-        if let Some((network, who)) = &session.card {
-            stack![shell, people::card(state, session, *network, who, p, l)].into()
+        let overlay: Option<Element<'a, Message>> = if let Some((network, who)) = &session.card {
+            Some(people::card(state, session, *network, who, p, l))
         } else if let Some(who) = &session.person_menu {
-            stack![shell, people::view(state, who, p, l)].into()
+            Some(people::view(state, who, p, l))
         } else if let Some((shown, full)) = &session.lightbox {
-            stack![shell, lightbox_view(session, shown, full.as_deref(), p)].into()
+            Some(lightbox_view(session, shown, full.as_deref(), p))
         } else if let Some(dialog) = &session.add_friend {
-            stack![shell, add_friend_view(session, dialog, p, l)].into()
+            Some(add_friend_view(session, dialog, p, l))
         } else if let Some(dialog) = &session.join_server {
-            stack![shell, join_server_view(dialog, true, p, l)].into()
+            Some(join_server_view(dialog, true, p, l))
         } else if session.create_menu {
-            stack![shell, create_view(session, state, p, l)].into()
+            Some(create_view(session, state, p, l))
         } else if let Some(form) = &session.form {
-            stack![shell, form_view(form, p, l)].into()
+            Some(form_view(form, p, l))
         } else if session.jump.is_some() {
-            stack![shell, jump_palette(session, state, p, l)].into()
+            Some(jump_palette(session, state, p, l))
         } else if let Some(picker) = &session.new_chat {
-            stack![shell, new_chat_picker(picker, p, l)].into()
+            Some(new_chat_picker(picker, p, l))
         } else if let Some((_, query)) = &session.forwarding {
-            stack![shell, forward_picker(query, forward_targets(session, state), p, l)].into()
+            Some(forward_picker(query, forward_targets(session, state), p, l))
         } else {
-            shell.into()
+            None
+        };
+        // Opaque: clicks, hover and the wheel stop at the dialog's scrim
+        // (a plain container lets them through to the shell under it).
+        let mut layers = stack![shell];
+        if let Some(o) = overlay {
+            layers = layers.push(iced::widget::opaque(o));
         }
+        // Over everything, so it's seen in Settings, on Home and in a call.
+        if let Some(status) = &session.status {
+            layers = layers.push(status_chip(status, p, l));
+        }
+        layers.into()
     })
     .into()
+}
+
+/// The status line, in the window's bottom-right corner, coloured by what
+/// it says: red for a failure, green for a success, else the accent.
+// ponytail: guessed from the wording; UI-POLISH §5's typed toast queue replaces it (phase 3).
+fn status_chip<'a>(status: &str, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
+    let lower = status.to_lowercase();
+    let failed = ["couldn't", "failed", "didn't", "isn't", "can't", "doesn't", "error", "not "]
+        .iter()
+        .any(|w| lower.contains(w));
+    let ok = ["copied", "verified", "saved", "done", "sent"].iter().any(|w| lower.contains(w));
+    let kind = if failed { p.danger() } else if ok { p.success() } else { p.accent() };
+    let (fill, radius) = (p.panel_dim(), l.control_radius());
+    let chip = container(
+        row![ui::swatch(kind, 3.0, 18.0, 1.5), ui::sans(status.to_owned(), 13.0, Weight::Normal, p.text_bright())]
+            .spacing(10)
+            .align_y(iced::Alignment::Center),
+    )
+    .padding([8, 12])
+    .max_width(420)
+    .style(move |_| container::Style {
+        background: Some(fill.into()),
+        border: iced::border::rounded(radius).color(kind).width(1),
+        ..container::Style::default()
+    });
+    container(chip)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill)
+        .padding(l.gaps_out)
+        .into()
 }
 
 /// The Ctrl+K palette: type to filter rooms and spaces, Enter or click to jump.
@@ -5414,13 +5488,14 @@ fn tile<'a>(
     x: &theme::Extras,
 ) -> Element<'a, Message> {
     let width = if width > 0.0 { Length::Fixed(width) } else { Length::Fill };
-    mouse_area(
-        ui::pane(content, session.focused == pane, p, l, x.translucent_panes)
+    let focused = session.focused == pane;
+    // Any press inside focuses it, on a button or list too.
+    ui::on_any_press(
+        ui::pane(content, focused, p, l, x.translucent_panes)
             .width(width)
             .height(Length::Fill),
+        (!focused).then_some(Message::FocusPane(pane)),
     )
-    .on_press(Message::FocusPane(pane))
-    .into()
 }
 
 fn selected_room(session: &Session) -> Option<&RoomSummary> {
@@ -5617,24 +5692,27 @@ fn rail_view<'a>(
         p,
     );
     // Discord spaces bridged into Matrix (never the bridge's own empty ones).
-    let mut dc = Vec::new();
-    let mut mx = Vec::new();
+    let (mut dc, mut mx, mut dc_count, mut mx_count) = (Vec::new(), Vec::new(), 0, 0);
     for (index, group) in session.groups.iter().enumerate().skip(1) {
         if group.network() == Network::Discord {
             if !group.rooms.is_empty() {
                 dc.push(space_tile(session, index, group, p, l, tags));
+                dc_count += group.mentions();
             }
         } else {
             mx.push(space_tile(session, index, group, p, l, tags));
+            mx_count += group.mentions();
         }
     }
     let mut folders = column![].spacing(8).align_x(iced::Alignment::Center);
     let ms = mesh_spaces::rail_tiles(session, &state.mesh, p, l);
-    // A closed folder still shows its count, so a mention is never hidden.
+    let ms_count = state.mesh.spaces.iter().map(|s| s.mentions()).sum();
+    // A closed folder still shows its count (its tiles' badges summed), so a
+    // mention is never hidden.
     for (network, tiles, count) in [
-        (Network::Mesh, ms, 0),
-        (Network::Discord, dc, 0),
-        (Network::Matrix, mx, 0),
+        (Network::Mesh, ms, ms_count),
+        (Network::Discord, dc, dc_count),
+        (Network::Matrix, mx, mx_count),
     ] {
         if !tiles.is_empty() {
             let open = session.folders_open[folder_index(network)];
@@ -5854,6 +5932,7 @@ fn channel_pane<'a>(
             session,
             &state.mesh,
             user_panel(session, integrations::calls::in_voice(state), None, p, l),
+            state.extras.show_network_tags,
             p,
             l,
         );
@@ -5972,7 +6051,7 @@ fn channel_pane<'a>(
             if shows(Network::Mesh) {
                 for chat in &state.mesh.chats {
                     let open = mesh_dm::web_chat(chat);
-                    rows.push((chat.last, web_chat_row(session, open, None, chat.unread > 0, chat.unread, p, l)));
+                    rows.push((chat.last, web_chat_row(session, open, None, (chat.unread > 0, chat.unread), state.extras.show_network_tags, p, l)));
                 }
             }
             rows.extend(integrations::panes::home_rows(session, state, shows, p, l));
@@ -6007,8 +6086,9 @@ fn web_chat_row<'a>(
     session: &Session,
     channel: WebChat,
     picture: Option<&str>,
-    unread: bool,
-    count: u64,
+    // Bold, and the count to show.
+    (unread, count): (bool, u64),
+    tags: bool,
     p: &theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
@@ -6040,8 +6120,9 @@ fn web_chat_row<'a>(
     } else if count > 0 {
         label = label.push(ui::chip(count.to_string(), p));
     }
-    // Server channels need no tag; DMs and chats say where they're from.
-    if channel.dm || channel.network != Network::Discord {
+    // Server channels need no tag; DMs and chats say where they're from
+    // (unless Show platform tags is off).
+    if tags && (channel.dm || channel.network != Network::Discord) {
         label = label.push(ui::mono(channel.network.tag(), 10.0, net_color(channel.network, p)));
     }
     ui::row_button(label, Message::WebChatSelected(channel), selected, p, l)
@@ -6407,9 +6488,6 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         .anchor_bottom();
         // Near the top (anchored at the bottom, so reversed): older messages.
         col = col.push(timeline.on_scroll(|v| Message::TimelineScrolled(v.absolute_offset_reversed().y < 300.0)));
-        if let Some(status) = &session.status {
-            col = col.push(container(text(status.clone()).size(13).color(p.danger())).padding([0, 16]));
-        }
         col.push(composer(session, placeholder, typing, p, l))
     };
 
@@ -7539,7 +7617,7 @@ fn message_content<'a>(
         return col.into();
     };
     let picking = session.reacting.as_deref() == Some(id);
-    if picking {
+    if picking && last_part(session, message) {
         col = col.push(quick_reactions(message, id, p));
     }
     if !fill {
@@ -7556,6 +7634,19 @@ fn message_content<'a>(
         );
     }
     hover_area(layers, id, session)
+}
+
+/// Whether `message` is the last row of its message: an integration's
+/// splits into rows sharing one `web_id` (media, text, poll, cards), and
+/// only the last draws the hover bar and the reaction picker.
+// ponytail: a scan of the timeline, done only for the row hovered or picked.
+fn last_part(session: &Session, message: &TimelineMessage) -> bool {
+    let Some(id) = message.web_id.as_deref() else { return true };
+    session
+        .timeline
+        .iter()
+        .rfind(|m| m.web_id.as_deref() == Some(id))
+        .is_none_or(|last| std::ptr::eq(last, message))
 }
 
 /// Hovering a message shows its bar. A scroll clears it (`TimelineScrolled`):
@@ -7588,7 +7679,7 @@ fn hover_id(message: &TimelineMessage) -> Option<String> {
 /// The hover bar for `id`, when it's hovered or its reaction picker is open.
 fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a theme::Palette) -> Option<Element<'a, Message>> {
     let picking = session.reacting.as_deref() == Some(id);
-    if !picking && session.hovered.as_deref() != Some(id) {
+    if !picking && session.hovered.as_deref() != Some(id) || !last_part(session, message) {
         return None;
     }
     let ours = (session.mesh_mine.contains(id), session.mesh_editable.contains(id));
@@ -10286,6 +10377,99 @@ mod tests {
 
     fn file(name: &str) -> Attachment {
         Attachment::new(name.into(), mime_guess_from(name), vec![1, 2, 3], None)
+    }
+
+    /// Aflos as it boots, signed in, its files in a scratch folder.
+    fn app() -> App {
+        let dir = std::env::temp_dir().join(format!("aflos-test-{}", std::process::id()));
+        // SAFETY: every test that sets it sets the same value.
+        unsafe { std::env::set_var("AFLOS_DATA", &dir) };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let (mut app, _) = boot();
+        app.screen = Screen::LoggedIn(Session::new(None));
+        app
+    }
+
+    fn signed_in(app: &mut App) -> &mut Session {
+        match &mut app.screen {
+            Screen::LoggedIn(session) => session,
+            Screen::Booting => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn more_on_a_card_shows_the_menu() {
+        let mut app = app();
+        signed_in(&mut app).card = Some((Network::Integration(0), "u1".into()));
+        let _ = update(&mut app, Message::People(people::Msg::Open(people::Person::Mesh("u1".into()))));
+        let s = signed_in(&mut app);
+        assert!(s.card.is_none() && s.person_menu.is_some(), "the card made way for the menu");
+    }
+
+    #[test]
+    fn a_dialog_opening_closes_the_one_up_and_escape_closes_it() {
+        let mut app = app();
+        signed_in(&mut app).lightbox = Some(("img".into(), None));
+        let _ = update(&mut app, Message::OpenJump);
+        let s = signed_in(&mut app);
+        assert!(s.lightbox.is_none() && s.jump.is_some(), "Ctrl+K over the lightbox replaces it");
+        let _ = update(&mut app, Message::Escape);
+        assert!(signed_in(&mut app).jump.is_none());
+        // A form: Escape closes it too.
+        signed_in(&mut app).form = Some(FormState::new(Network::Mesh, FormFor::Modal("f".into()), "Form".into(), Vec::new()));
+        let _ = update(&mut app, Message::Escape);
+        assert!(signed_in(&mut app).form.is_none());
+        // A profile's open-this-link confirm.
+        let _ = update(&mut app, Message::Profile(profile_ui::Msg::Link("https://x.co".into())));
+        let _ = update(&mut app, Message::Escape);
+        assert!(!profile_ui::close_dialog(&mut app.mesh.profile), "Escape closed it");
+    }
+
+    #[test]
+    fn side_panes_close_when_their_chat_does() {
+        let mut app = app();
+        let pick = |id: &str| Message::WebChatSelected(WebChat { network: Network::Mesh, id: id.into(), name: id.into(), dm: true });
+        let s = signed_in(&mut app);
+        s.pins = Some(integrations::panes::Pins { network: Network::Mesh, chat: "a".into(), ..Default::default() });
+        s.threads = Some(integrations::panes::Threads {
+            network: Network::Mesh,
+            chat: "a".into(),
+            list: vec![aflos_integration::ThreadInfo { id: "t1".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        let _ = update(&mut app, pick("t1"));
+        let s = signed_in(&mut app);
+        assert!(s.pins.is_none(), "pins were the last chat's");
+        assert!(s.threads.is_some(), "a listed thread keeps its list open");
+        let _ = update(&mut app, pick("b"));
+        assert!(signed_in(&mut app).threads.is_none());
+    }
+
+    #[test]
+    fn only_a_messages_last_part_draws_its_bar() {
+        let mut session = Session::new(None);
+        let sender = OwnedUserId::try_from("@a:mesh").unwrap();
+        let part = |body: &str| TimelineMessage {
+            event_id: None,
+            sender: sender.clone(),
+            sender_name: "a".into(),
+            sender_avatar: None,
+            sender_network: Network::Mesh,
+            body: body.into(),
+            kind: MessageKind::Text,
+            reactions: Vec::new(),
+            timestamp_ms: 0,
+            web_id: Some("m1".into()),
+            sender_id: None,
+            name_color: None,
+            inline: Vec::new(),
+            reply_to: None,
+            forwarded: false,
+        };
+        session.timeline = vec![part("picture"), part("caption")];
+        assert!(!last_part(&session, &session.timeline[0]));
+        assert!(last_part(&session, &session.timeline[1]));
     }
 
     #[test]
