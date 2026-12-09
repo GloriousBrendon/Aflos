@@ -1,41 +1,52 @@
 # Roadmap to Aflos 1.0
 
-Status: **2026-11-27, at 0.5.3.** R1, R3, R4 and R5 decided on
-2026-11-26 (below); R2 open. Merged on 2026-11-27 with the ROADMAP.md of
-that morning (PR #23, #24): this file is the one roadmap. Written from the
-capability map, the specs and what 0.5.3 does today. "1.0" here means: ready to
-market and sell to businesses. Each phase gets its spec and plan as usual;
-this file only orders the work. Versions follow the rule of 2026-11-26:
-small, compatible updates are 0.5.x patches; a minor version only for a
-change that alters the app at its foundations.
+Status: **2026-12-09, at 0.7.0.** R1, R3, R4 and R5 decided on
+2026-11-26; R2, R6, R7 and R8 on 2026-12-09 (below). This file
+is the one roadmap. Written from the capability map, the specs, what
+0.7.0 does today and the research in
+[docs/ideas/aflos-1.0.md](docs/ideas/aflos-1.0.md). "1.0" here means:
+ready to market and sell to businesses. Each phase gets its spec and plan
+as usual; this file only orders the work, and
+[design/PLAN-1.0.md](design/PLAN-1.0.md) with
+[design/TODO-1.0.md](design/TODO-1.0.md) breaks it into tasks. Versions
+follow the rule of 2026-11-26: small, compatible updates are patches; a
+minor version only for a change that alters the app at its foundations.
 
-## Where 0.5.3 stands
+## Where 0.7.0 stands
 
 Working: identity with password and backups, device linking; friends by
-code; 1:1 and group DMs (edits, reactions, files, read marks, typing);
-offline mail through seeds; Spaces with channels, categories, roles, bans;
-1:1 calls and voice channels (voice only); end-to-end encryption
-everywhere; connection privacy (friends direct, everyone else relayed,
-Hide my IP); audio controls (automatic gain, echo cancellation, noise
-suppression, mic test, per-person volume); Windows installer and Linux tarball with a self-updater; one
-seed, on the homelab. Also: Matrix, Discord and WhatsApp clients in the
-same window.
+code (both send the code, SPEC-social revision 3); 1:1 and group DMs
+(edits, reactions, files, read marks, typing); offline mail through seeds;
+Spaces with channels, categories, roles, bans; calls and voice channels
+with video, screen share and a soundboard; audio controls; end-to-end
+encryption everywhere; connection privacy; profiles you can rice;
+integrations (Settings → Integrations) in place of the built-in WhatsApp and
+Discord clients, which 0.7.0 removed; Matrix; Windows installer and Linux
+tarball with a self-updater; one seed, on the homelab, relay-only.
 
-Not there yet: profiles; video and screen share
-in Aflos calls; macOS; mobile; a second seed; code signing; anything an
-organisation needs to run Aflos for its people.
+Built in Mesh-Node on 2026-12-08, not yet released: pins, polls, search in
+a chat on this device, link previews, threads in Space channels.
 
-## Decided 2026-11-26
+Not there yet: LAN mode; anything an organisation needs to run Aflos for
+its people; macOS; code signing; address records without a seed;
+friend-held mail.
 
-- **R1: small teams of 5 to 50.** An organisation over 50 gets a
-  dedicated relay (and seed) when it needs one.
-- **R2: open.** Pricing and what's sold, you're planning it.
-- **R3: two apps, Personal and Business.** Business never has the Matrix,
-  Discord and WhatsApp clients (their terms). Personal may drop them too,
-  to stay out of trouble with those companies: **to decide in Phase 1**,
-  before Personal goes public.
-- **R4: no mobile.** Work happens on desktops; anyone on a phone is on an
-  outside network anyway. Phase 4 is macOS only.
+## Decisions
+
+**2026-11-26:**
+
+- **R1: small teams of 5 to 50.** An organisation over 50 self-hosts too,
+  with paid setup.
+- **R3: two apps, Personal and Business.** Business never has the Matrix
+  client or third-party integrations of other chat services (their terms).
+  0.7.0 already took WhatsApp and Discord out of both.
+- **R4: no mobile before 1.0.** Kept on 2026-12-09: off-grid no longer
+  needs phones (radio and Bluetooth are out of 1.0), iOS background P2P
+  needs Apple's push service and so a server holding our push key, and a
+  mobile UI is its own phase. Every pilot is asked whether no phone app is
+  a dealbreaker; their answers decide when mobile comes. 1.0 must not
+  assume every device is an always-on node, so a light client stays
+  possible.
 - **R5: admin powers are Business only.** Personal keeps today's promise:
   nobody can recover a lost password or read anyone's messages. In
   Business the organisation sets up its members' accounts (so it knows
@@ -43,142 +54,187 @@ organisation needs to run Aflos for its people.
   backup key, for recovery and offboarding. Business's terms must say so
   plainly: whoever holds those passwords and keys can open those accounts.
 
-## The questions as first asked
+**2026-12-09:**
 
-| # | Question | Why it matters |
-|---|---|---|
-| R1 | **Who's the first business customer?** Small teams (5 to 50 people) who want private chat and voice without a vendor holding their data is the natural fit; regulated or large organisations need far more (audits, retention, SSO). | Everything in Phases 3 and 4 depends on it. |
-| R2 | **What's sold?** Options: (a) hosted seeds and relays per organisation, as a subscription, with the app free; (b) a commercial licence for organisations that won't take the AGPL; (c) support contracts; (d) per-seat. Likely (a) + (c), with (b) on request. | There are no accounts to bill, by design. A business's paid thing has to be infrastructure, licence or service, not "your account". |
-| R3 | **One app, or a business edition?** The consumer app is "for close friends, 18+". A business edition would drop the Discord, WhatsApp and Matrix clients (unofficial Discord and WhatsApp clients break those services' terms; no business can be sold that) and add organisation features. | Brand, the 18+ line, what ships in which installer. |
-| R4 | **Mobile before 1.0?** Businesses expect phones. A light mobile client (no always-on node, reached through seeds and relays) is the largest single item on this list. | Could be 1.0, or a 1.x after selling to desktop-first teams. |
-| R5 | **What may a business admin do that the privacy design doesn't allow today?** Today nobody can recover a lost password, read a member's messages or keep a copy. Businesses ask for account recovery, offboarding, retention and export. Each needs an opt-in design that's honest about what it costs privacy. | These change promises in the specs; they're yours to decide. |
+- **R2: what's sold.** Aflos **never runs servers for anyone**, paid or
+  free: no hosted seeds or relays, no VPS. So no running costs without
+  revenue, no shutdown risk, no uptime promises, no data-processing
+  agreements, no status page. Revenue is:
+  - (b) a **commercial licence**, annual, by headcount band for the
+    Business-only crates (R6);
+  - (c) **paid setup and support**;
+  - the **Aflos Box**: a pre-imaged mini PC we resell (not custom
+    hardware) that runs the organisation's seed, relay and on-site
+    archive, set up with one Docker command. Organisations can run the
+    same image on a spare PC or a NAS instead.
 
-## Phase 1: stable for the public (0.5.x)
+  Dropped: (a) hosted seeds and (d) per-seat pricing. Personal stays as it
+  is (the homelab seed plus n0's relays). It isn't the sales funnel
+  for businesses either: sales come from direct outreach, so there's no
+  extra Personal work until a pilot pays. The risk that a power cut
+  takes the home seed down is accepted, and address records in the DHT and friend-held mail reduce
+  what depends on it.
+- **R6: open core.** Personal and Mesh-Node stay AGPL. The Business-only
+  features (**LAN mode**, organisations, the archive, R5's accounts and
+  key escrow) live in separate crates under a commercial licence, which the
+  sole copyright holder can grant. Why not everything AGPL with revenue
+  from setup, support and the box only: that sells one developer's time,
+  which doesn't scale. The CLA must be in place before anyone else
+  contributes. Because the Business build also links the AGPL crates, it
+  must cover every crate that build links, not only the commercial ones.
+  LAN mode is commercial from day one and never ships in the AGPL
+  Personal build, because an AGPL release can't be taken back. The AGPL
+  transport keeps only a generic hook for extra address lookups; the
+  Business crate plugs mDNS and the LAN relay into it.
+- **R7: chat and voice, not Outlook.** Aflos replaces Teams and Slack and
+  sits next to whatever email and calendar the business already has.
+  External email keeps them on Outlook regardless; an IMAP bridge would
+  hold email credentials, show non-E2EE content and fail in LAN mode. In
+  1.0, small: **scheduled events in a Space** (title, time, reminder,
+  one-click join to a voice channel). No external invites, no calendar
+  sync.
+- **R8: internet optional on the office LAN; radio after 1.0, not
+  promised.** LAN mode (chat, calls, files and Spaces over the office
+  network with no internet, the organisation's box as seed and relay on
+  the LAN) is Business only (R6), and it and store-and-forward between members' devices are in 1.0.
+  Bluetooth and Wi-Fi Direct are dropped (desktop only, patchy on Windows
+  and Linux). LoRa is a possible text-only integration after 1.0, ideally
+  community-built, never marketed. Amateur radio is out for good: those
+  bands forbid encryption. **mDNS discovery is Business only**, on by
+  default there. Personal has no mDNS code at all.
+
+## Phase 1: stable for the public (0.7.x)
 
 What a stranger needs to install it, use it daily and not hit a wall.
+In the minimum sellable version (below): code signing, Copy
+diagnostics, the CLA, the edition switch, reconnects after sleep and
+network changes, and the two-machine and call checks from "Before beta".
+The rest waits until a pilot pays.
 
-- [x] **Audio** (SPEC-audio): quiet mics heard and input volume (0.5.1),
-  automatic gain, echo cancellation, mic test, per-person volume (0.5.2).
-  Left: PLAN-audio Checkpoint B by hand.
-- **A second seed off the homelab** (a small VPS, SERVER.md), so the
-  network doesn't depend on one machine at home; seed monitoring (it's up,
-  it's taking callers) with an alert to you.
-- **The "Before beta" checks** (CAPABILITY-MAP), by hand: the chat and
-  Spaces screens on Linux and Windows; linking the Windows PC from the
-  Linux box; identity Checkpoint D and transport Checkpoint C on Windows;
-  routing Checkpoint B (passed in effect); Checkpoint C for seed, routing,
-  social, e2ee and dm on two networks; calls at home, across two networks
-  and a group evening in a voice channel.
-- **Packaging:** Windows code signing, so SmartScreen doesn't warn on
-  every install and update; PLAN-packaging Tasks 1 and 4 to 7 (static C
-  runtime, a clean machine, an update in Windows Sandbox); the AUR package
-  `aflos-chat` published; an AppImage or Flatpak; a Linux upgrade over a
-  Mesh install and X11 window grouping checked.
-- **A contributor licence agreement (CLA)**, so commercial licences (R2 b)
-  stay possible while others contribute.
-- **Docs that match the code:** PLAN-mailbox's built tasks ticked.
-- **Crash and bug reports without telemetry:** a "Copy diagnostics" button
-  (version, OS, the last log lines, no message content) to paste into a
-  report.
+- [x] **Audio** (SPEC-audio). Left: PLAN-audio Checkpoint B by hand.
+- [x] **Integrations** in place of built-in clients (0.7.0,
+  SPEC-integrations). Ask a lawyer before listing any third-party chat
+  integration.
+- **Seed monitoring** (it's up, it's taking callers) with an alert to
+  you. No second seed: there is no VPS (R2).
+- **The "Before beta" checks** (CAPABILITY-MAP), by hand.
+- **Packaging:** Windows code signing; PLAN-packaging Tasks 1 and 4 to 7;
+  the AUR package `aflos-chat`; an AppImage or Flatpak.
+- **A contributor licence agreement (CLA)**, so commercial licences stay
+  possible while others contribute.
+- **Crash and bug reports without telemetry:** a "Copy diagnostics"
+  button.
 - **Reliability passes:** reconnects after sleep and network changes,
   mail after long offline spells, big files, many Spaces.
 - **A website and a privacy policy** that say plainly what's stored where.
-- **The Matrix, Discord and WhatsApp clients leave both apps** for a
-  **plugins and themes store** (your idea, 2026-11-26), as VS Code's or
-  Obsidian's work: authors publish plugins from their own repositories,
-  the store is an index we can take entries off. The helpers already talk
-  to Aflos over a line protocol, so that's the plugin boundary; the store
-  adds signing, a permission prompt (what a plugin connects to), updates
-  and a kill switch. Ask a lawyer before Discord, WhatsApp or Teams
-  plugins are listed: running or curating the store may still count as
-  distributing them. Until the store exists, release builds of both apps
-  leave the helpers out.
 - **Two editions from one codebase** (R3): a build switch for Personal and
   Business, with their own name, installer and update channel.
+- **Release the 2026-12-08 work** (pins, polls, search, link previews,
+  threads) with its app side.
 
-## Phase 2: the foundation changes (0.6.0)
+## Minimum sellable version
 
-- **Profiles you can rice** (SPEC-profile, approved 2026-11-27;
-  PLAN-profile): MySpace style, free for everyone, nothing paywalled. A
-  `profile.toml` on the Rice token system, Follow my rice, avatar, banner,
-  bio, gallery, a profile song, a Top 8, a status; per-Space cards. Only
-  friends get your profile; it's drawn by Aflos from declarative data,
-  never code, and travels as one encrypted, versioned bundle.
-- **Consent-first friendship** (SPEC-social revision 2, PR #9): pairing
-  codes and QR, no friend requests; DMs and calls only between friends.
-- **Space relays** (SPEC-peer-relay, to write): a Space's own relay, so
-  relayed voice in South Africa isn't routed through Europe (about 350 ms
-  today), and friends who relay for friends, opt-in.
-- **Address records in the DHT** (pkarr), so finding someone doesn't need
-  a seed; seeds stay for mail.
-- **Video and screen share in Aflos calls** (the `calls` module's
-  remaining part; mesh-media's H.264 capture is there to reuse), 1:1 first,
-  then small groups.
+What the first paying pilot gets, and nothing more: a **Business build**
+(the edition switch) with LAN mode and the Aflos Box, code signing,
+reconnects after sleep and network changes (office PCs sleep every
+night), Copy diagnostics, the CLA, and setup as a service (the box
+installed, people and Spaces set up by hand). Before the pilot, a gate:
+the two-machine and call checks from "Before beta" pass. **The first pilot comes right after LAN mode and the box.**
+Everything else waits for paying demand. Targets: accountants and
+attorneys first, through direct outreach. Medical practices are not
+first targets: their retention and consent rules clash with the design.
+The pitch is a hypothesis the pilots test: POPIA and control ("client
+data off staff phones, on a box you own") may be the lead, with LAN mode
+during outages as the extra. When the internet is down, many firms can't
+work anyway (eFiling, cloud accounting, email) or switch to WhatsApp on
+mobile data. See [design/PLAN-1.0.md](design/PLAN-1.0.md).
 
-## Phase 3: Aflos Business (0.7.0)
+## Phase 2: Aflos Business (0.8.0)
 
-For teams of 5 to 50 (R1); Business only (R3, R5):
+For teams of 5 to 50 (R1); Business only (R3, R5). LAN mode and the box
+first; they have no code yet. The rest of this phase is built once a
+pilot asks for it. Until then, setup does the organisation by hand.
 
-- **LAN mode:** an organisation's people keep chatting and calling over the
-  office network when the internet is down (mDNS discovery), the case you
-  sell on in South Africa (load shedding, cable theft, fibre outages). The
-  switches and access points need a UPS for it to hold.
+- **LAN mode** (R6, R8), in a Business crate: mDNS discovery, chat,
+  calls, files and Spaces over the office network with no internet. Where it sells in South Africa,
+  it's on connectivity outages (cable theft, fibre vandalism, an ISP
+  down), more than load shedding, which has largely stopped. Document
+  that switches and access points need a UPS.
+- **The Aflos Box**: the organisation's own seed, relay and archive in one
+  Docker command, on a box we resell, a spare PC or a NAS. Aflos points at
+  it from an invite. It is also the relay LAN mode needs, since n0's
+  relays are unreachable with the internet down.
+- **Store-and-forward on the LAN:** mail for an offline colleague waits on
+  the box or on another member's device and is delivered when they're
+  back (mailbox holders beyond seeds).
 - **Organisations:** a set of Spaces and members under one owner and
   admins, with invite links (never listed or searchable) and offboarding
   (one action removes someone from every Space of the organisation).
-- **The organisation's own seed and relay**, one command (Docker), so its
-  traffic and mail stay on its machines; Aflos points at it from an invite.
-  This is also the thing that can be sold hosted (R2 a).
-- **Within-organisation directory**, opt-in: members can find each other
-  inside the organisation, still never outside it.
-- **Accounts the organisation sets up** (R5): an admin creates each
-  member's identity and password and hands the device over; an
-  organisation device (the "main PC") keeps every member's backup key, so
-  a lost password or a departed member is recoverable.
+- **Accounts the organisation sets up** (R5), with every member's backup
+  key kept on an organisation device.
 - **Admin controls:** message expiry per Space (retention), an owner's
   export of a Space's history, offboarding with the kept keys.
-- **An on-site archive box** (optional, sold or rented): a small machine
-  that keeps an encrypted copy of the organisation's messages for audits.
-  The organisation holds its key and two of its people must approve before
-  it's opened; Aflos never holds it. Staff are told in their contracts.
-- **A dedicated relay and seed for organisations over 50** (R1), hosted
-  by us.
+- **The on-site archive** on the box: an encrypted copy of the
+  organisation's messages, opened only with two of its people approving.
+  *Proposed 2026-12-09, to decide:* it also serves history to new members
+  when nobody else is online.
+- **Within-organisation directory**, opt-in.
+- *Proposed 2026-12-09, to decide:* **Guests:** someone outside the
+  organisation (a client, a supplier, a Personal user) joins one Space by
+  invite. Neither side pays.
+- **Scheduled events in a Space** (R7).
 - **Granular roles and permissions** per channel.
 
-## Phase 4: macOS (0.8.0)
+## Phase 3: Personal without the seed (0.9.0)
+
+After Business, and only once a pilot pays.
+
+- **Address records in the DHT** (pkarr), so finding someone doesn't need
+  a seed; seeds stay for mail.
+- **Friend-held mail:** friends' devices hold each other's mail, opt-in
+  (Phase 2's holders, between friends).
+- **Space relays from members**, opt-in, so relayed voice in South Africa
+  isn't routed through Europe.
+
+## Phase 4: macOS (0.9.x)
 
 - **macOS** (the Rust stack builds there; needs signing and notarisation).
-  No mobile before 1.0 (R4).
 
-## Phase 5: trust and scale (0.9.0)
+## Phase 5: trust and scale (0.9.x)
 
-- **An external security audit** of the cryptography and protocols
-  (vodozemac use, address records, mail, the direct-key handover), and a
-  published threat model.
+- **An external security audit** of the cryptography and protocols, LAN
+  mode, key escrow and the archive included, and a published threat model.
 - **Scale tests at the sizes sold:** Spaces of a few hundred, voice
   channels of 25 or more, many devices per person.
-- **Accessibility** (screen readers, keyboard-only), and the UI and UX pass
-  you've put off.
+- **Accessibility** (screen readers, keyboard-only).
 
 ## Phase 6: ready to sell (1.0)
 
-- **Licence and pricing** (R2): the commercial licence text, prices, how a
-  customer pays and gets their hosted seed.
-- **Legal:** terms for businesses, a data-processing agreement (POPIA,
-  GDPR) for hosted seeds, the trademark registered.
-- **Support:** a channel, response times, a status page for hosted seeds.
+- **Licence and pricing** (R2, R6): the commercial licence text and headcount
+  bands, setup and support prices, the Aflos Box price, in rand first.
+- **Legal:** terms for businesses (R5's plain statement included), the
+  trademark registered. No data-processing agreement: Aflos processes
+  nothing for anyone.
+- **Support:** a channel and response times.
 - **Sales material:** the website's business page, a one-page security
-  overview, a comparison with Slack, Discord and Teams that's honest about
-  what Aflos can't do (no server-side search, history from online members).
+  overview, a comparison with Slack, Teams and WhatsApp that's honest
+  about what Aflos can't do (no phone app yet, history from online
+  members or the box).
 
 ## Later (after 1.0)
 
+- **Android light companion** (R4): messages, notifications via
+  UnifiedPush or the organisation's box, calls; no Spaces admin, no
+  always-on node. iOS after it, once there's an answer for push that
+  fits "never host".
+- **.ics export** of Space events, for Outlook and Google Calendar. No
+  email bridge.
+- **LoRa as a text-only integration** (R8), ideally community-built.
+- **Encrypted bundle files** (sneakernet): carry mail on a USB stick.
 - Friend-of-friend lookup (SPEC-routing Q1).
 - Drag and drop on Wayland (waits on winit 0.31 and iced, #11).
-- Mobile (R4).
 
 ## What this file isn't
 
 Not dates: each phase is several specs, and their sizes come out of the
-plans. A business pilot can start on Phase 3's first release, before 1.0. Not a commitment to every item: R2 (what's sold) may still reshape
-Phases 3 and 6.
+plans. A business pilot can start on Phase 2's first release, before 1.0.
