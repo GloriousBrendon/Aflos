@@ -113,6 +113,8 @@ pub struct PollInfo {
     pub multi: bool,
     pub closed: bool,
     pub ends_ms: Option<u64>,
+    /// Who chose each answer, by name, when that's known (Aflos's polls).
+    pub voters: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

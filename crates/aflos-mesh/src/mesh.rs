@@ -287,6 +287,31 @@ pub struct DmMessage {
     /// Pinned (SPEC-pins).
     #[serde(default)]
     pub pinned: bool,
+    /// Its poll (SPEC-polls), and each person's vote.
+    #[serde(default)]
+    pub poll: Option<Poll>,
+    #[serde(default)]
+    pub votes: Vec<Vote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub multi: bool,
+}
+
+/// One person's vote: the option numbers they chose.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Vote {
+    pub who: String,
+    pub choices: Vec<u8>,
+}
+
+/// Choices as `mesh-node` takes them: `0,2`.
+fn choice_list(choices: &[u8]) -> String {
+    choices.iter().map(u8::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// A `meshPins`: a chat's or channel's pinned messages, newest first.
@@ -883,6 +908,26 @@ impl Node {
     /// Pins or unpins a message (SPEC-pins); answers with `DmMessages`.
     pub fn dm_pin(&self, message: &str, on: bool) {
         self.call("dmPin", &[message, if on { "true" } else { "false" }]);
+    }
+    /// Sends a poll (SPEC-polls): its text, then the poll; answers with
+    /// `DmMessages`, or `Error` (`bad-args` past the limits).
+    pub fn dm_poll(&self, chat: &str, question: &str, multi: bool, options: &[String]) {
+        let mut args = vec![chat, question, if multi { "true" } else { "false" }];
+        args.extend(options.iter().map(String::as_str));
+        self.call("dmPoll", &args);
+    }
+    /// Votes with option numbers (none takes the vote back).
+    pub fn dm_vote(&self, message: &str, choices: &[u8]) {
+        self.call("dmVote", &[message, &choice_list(choices)]);
+    }
+    /// A poll in a channel, as `dm_poll`.
+    pub fn space_poll(&self, space: &str, channel: &str, question: &str, multi: bool, options: &[String]) {
+        let mut args = vec![space, channel, question, if multi { "true" } else { "false" }];
+        args.extend(options.iter().map(String::as_str));
+        self.call("spacePoll", &args);
+    }
+    pub fn space_vote(&self, space: &str, channel: &str, message: &str, choices: &[u8]) {
+        self.call("spaceVote", &[space, channel, message, &choice_list(choices)]);
     }
     /// A chat's pinned messages, from this device's store; answers with `Pins`.
     pub fn dm_pins(&self, chat: &str) {

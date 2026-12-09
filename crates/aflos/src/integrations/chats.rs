@@ -177,6 +177,7 @@ pub(crate) fn timeline(
                 multi: poll.multi,
                 closed: poll.closed,
                 ends_ms: poll.ends_ms,
+                voters: Vec::new(),
             };
             timeline.push(row(poll.question.clone(), MessageKind::Poll(Box::new(info))));
         }

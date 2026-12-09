@@ -128,7 +128,9 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
             };
             rows.timeline.push(row(a.name.clone(), kind));
         }
-        if !m.text.is_empty() || m.attachments.is_empty() {
+        if let Some(poll) = &m.poll {
+            rows.timeline.push(row(poll.question.clone(), MessageKind::Poll(Box::new(poll_info(poll, &m.votes, me, &name)))));
+        } else if !m.text.is_empty() || m.attachments.is_empty() {
             rows.timeline.push(row(m.text.clone(), MessageKind::Text));
         }
         // The quote above the first row, the reactions under the last.
@@ -140,7 +142,7 @@ pub(crate) fn rows(page: &mesh::Page, me: &str, name: impl Fn(&str) -> String) -
         }
         if m.from == me {
             rows.mine.insert(m.id.clone());
-            if m.attachments.is_empty() {
+            if m.attachments.is_empty() && m.poll.is_none() {
                 rows.editable.insert(m.id.clone());
             }
         }
@@ -238,6 +240,35 @@ pub(crate) fn fits(bytes: &[u8], side: u32) -> bool {
     match reader.ok().and_then(|r| r.into_dimensions().ok()) {
         Some((w, h)) => w <= side && h <= side,
         None => false,
+    }
+}
+
+/// A poll as the timeline's card, counted here from the votes this device
+/// holds (SPEC-polls PL4): a single-choice poll counts each first choice.
+fn poll_info(poll: &mesh::Poll, votes: &[mesh::Vote], me: &str, name: &impl Fn(&str) -> String) -> aflos_core::PollInfo {
+    let n = poll.options.len();
+    let mut voters: Vec<Vec<String>> = vec![Vec::new(); n];
+    let mut ours = vec![false; n];
+    for v in votes {
+        let mut chosen: Vec<usize> = v.choices.iter().map(|c| usize::from(*c)).filter(|c| *c < n).collect();
+        chosen.dedup();
+        if !poll.multi {
+            chosen.truncate(1);
+        }
+        for c in chosen {
+            voters[c].push(name(&v.who));
+            ours[c] |= v.who == me;
+        }
+    }
+    aflos_core::PollInfo {
+        question: poll.question.clone(),
+        answers: (poll.options.iter().enumerate())
+            .map(|(i, o)| (i.to_string(), o.clone(), voters[i].len() as u64, ours[i]))
+            .collect(),
+        multi: poll.multi,
+        closed: false,
+        ends_ms: None,
+        voters,
     }
 }
 
@@ -679,6 +710,22 @@ mod tests {
 
     use super::*;
 
+    /// Counts come from the votes held: a single-choice poll counts each
+    /// first choice, out-of-range ones not at all.
+    #[test]
+    fn polls_count_here() {
+        let poll = mesh::Poll { question: "lunch?".into(), options: vec!["pizza".into(), "sushi".into()], multi: false };
+        let votes = [
+            mesh::Vote { who: "mesh1a".into(), choices: vec![1, 0] },
+            mesh::Vote { who: "mesh1me".into(), choices: vec![1] },
+            mesh::Vote { who: "mesh1c".into(), choices: vec![7] },
+        ];
+        let info = poll_info(&poll, &votes, "mesh1me", &|w: &str| w.to_uppercase());
+        let counts: Vec<(u64, bool)> = info.answers.iter().map(|a| (a.2, a.3)).collect();
+        assert_eq!(counts, [(0, false), (2, true)]);
+        assert_eq!(info.voters[1], ["MESH1A", "MESH1ME"]);
+    }
+
     fn message(id: &str, from: &str, text: &str) -> mesh::DmMessage {
         mesh::DmMessage {
             id: id.into(),
@@ -692,6 +739,8 @@ mod tests {
             time: 1_794_428_384_000,
             sent: false,
             pinned: false,
+            poll: None,
+            votes: Vec::new(),
         }
     }
 
