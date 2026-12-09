@@ -1270,7 +1270,7 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
         body = body.push(text(error.clone()).size(13).color(p.danger()));
     }
 
-    container(ui::pane(body.padding(28), true, p, l, state.extras.translucent_panes).max_width(440))
+    container(ui::pane(body.padding(28), 1.0, p, l, state.extras.translucent_panes).max_width(440))
         .width(Length::Fill)
         .height(Length::Fill)
         .center_x(Length::Fill)

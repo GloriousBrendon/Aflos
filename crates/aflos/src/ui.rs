@@ -214,14 +214,15 @@ pub fn section<'a>(label: &str, p: &Palette) -> Element<'a, Message> {
 /// focused, like Hyprland's active border), `rounding` corners.
 pub fn pane<'a>(
     content: impl Into<Element<'a, Message>>,
-    focused: bool,
+    focus: f32,
     p: &Palette,
     l: &Layout,
     translucent: bool,
 ) -> container::Container<'a, Message> {
     // 92% lets Hyprland's blur (and the rain) show through.
     let fill = if translucent { alpha(p.surface(), 0.92) } else { p.surface() };
-    let edge = if focused { p.accent() } else { p.border() };
+    // 0..1: fades to the accent as focus arrives.
+    let edge = mix(p.border(), p.accent(), focus);
     let (width, radius) = (l.border_size, l.rounding);
     container(content)
         .padding(l.border_size)
@@ -520,6 +521,8 @@ pub fn avatar<'a>(
 }
 
 /// The on/off switch's track and knob; dimmed when it can't be changed.
+// ponytail: the knob jumps rather than slides (UI-POLISH §1.8 allows it); give each
+// switch an Animation<bool> keyed by its setting if a slide is wanted.
 fn switch<'a>(on: bool, enabled: bool, p: &Palette) -> Element<'a, Message> {
     let (track, knob) = if on { (p.accent(), p.accent_text()) } else { (p.border_ctrl(), p.text_muted()) };
     let dim = |c: Color| if enabled { c } else { alpha(c, 0.5) };
@@ -755,7 +758,7 @@ pub fn modal<'a>(
                 let x = icon_button(Icon::Close, Some(close), false, p, l);
                 card = card.push(container(x).width(Length::Fill).align_x(Alignment::End).padding(l.gap()));
             }
-            let card = pane(card, true, p, l, false).max_width(width).max_height(MODAL_MAX_H);
+            let card = pane(card, 1.0, p, l, false).max_width(width).max_height(MODAL_MAX_H);
             let card = opaque(crate::motion::shift(card, scale, iced::Vector::ZERO, t, p.background(), l.rounding));
             let outer = container(card).width(Length::Fill).height(Length::Fill).center_x(Length::Fill);
             if place == Place::Top { outer.padding(iced::Padding { top: PALETTE_TOP, ..iced::Padding::ZERO }) } else { outer.center_y(Length::Fill) }
