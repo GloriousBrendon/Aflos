@@ -3085,10 +3085,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 session.active_space = None;
                 session.active_mesh_space = None;
                 if session.show_members {
-                    let members = aflos_integration::Cmd::Members {
-                        section: section.clone(),
-                    };
-                    state.integrations.send(network, members);
+                    state.integrations.members(network, &section);
                 }
                 session.active_section = Some((network, section));
             }
@@ -3560,9 +3557,7 @@ fn handle(state: &mut App, message: Message) -> Task<Message> {
                 if session.show_members
                     && let Some((network, section)) = session.active_section.clone()
                 {
-                    state
-                        .integrations
-                        .send(network, aflos_integration::Cmd::Members { section });
+                    state.integrations.members(network, &section);
                 }
             }
             Task::none()
