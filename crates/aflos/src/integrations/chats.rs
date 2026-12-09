@@ -360,6 +360,7 @@ pub(crate) fn on_event(state: &mut App, network: Network, event: &Event) -> Task
         // A bot's form.
         Event::Form(form) => {
             if let Screen::LoggedIn(session) = &mut state.screen {
+                session.close_overlays();
                 session.form = Some(crate::FormState::new(network, crate::FormFor::Modal(form.id.clone()), form.title.clone(), form.fields.clone()));
             }
         }

@@ -74,6 +74,8 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
     };
     match msg {
         Msg::Open(who) => {
+            // From a card's More… too: the card made way, or it hid the menu.
+            session.close_overlays();
             session.person_menu = Some(who);
             Task::none()
         }
@@ -119,6 +121,7 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             let section = session.active_section.as_ref().filter(|(n, _)| *n == network).map(|(_, s)| s.clone());
+            session.close_overlays();
             session.card = Some((network, id.clone()));
             session.card_note.clear();
             state.integrations.send(network, aflos_integration::Cmd::Profile { who: id, section });

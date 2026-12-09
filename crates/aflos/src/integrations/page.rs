@@ -279,7 +279,8 @@ fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Elemen
         p.border_ctrl(),
         crate::theme::alpha(p.background(), 0.7),
     );
-    container(
+    // Opaque: nothing under the scrim takes clicks, hover or the wheel.
+    iced::widget::opaque(container(
         container(body.spacing(14))
             .padding(22)
             .max_width(480)
@@ -296,8 +297,7 @@ fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Elemen
     .style(move |_| container::Style {
         background: Some(scrim.into()),
         ..container::Style::default()
-    })
-    .into()
+    }))
 }
 
 /// After a crash while handling one (spec T8): remove it, turn it off, or

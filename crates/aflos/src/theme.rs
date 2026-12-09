@@ -590,7 +590,11 @@ pub fn export_toml(choice: &str, palette: &Palette, layout: &Layout, from_hyprla
          animation         = \"{}\"\n\
          translucent_panes = {}\n\
          show_network_tags = {}\n\
-         plain_text_mode   = {}\n",
+         plain_text_mode   = {}\n\
+         bubbles           = {}\n\
+         bubble_mine       = \"{}\"\n\
+         bubble_theirs     = \"{}\"\n\
+         bubble_opacity    = {}\n",
         palette.background,
         palette.surface,
         palette.surface_alt,
@@ -606,6 +610,10 @@ pub fn export_toml(choice: &str, palette: &Palette, layout: &Layout, from_hyprla
         extras.translucent_panes,
         extras.show_network_tags,
         extras.plain_text_mode,
+        extras.bubbles,
+        extras.bubble_mine.label(),
+        extras.bubble_theirs.label(),
+        extras.bubble_opacity,
     )
 }
 
@@ -1038,6 +1046,18 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         assert_eq!(Palette::load_or_default(&path).accent, palette.accent);
         let _ = std::fs::remove_file(path);
+        // Every switch on the Rice page survives, the bubbles' too.
+        let extras = Extras {
+            bubbles: false,
+            bubble_mine: BubbleColor::Purple,
+            bubble_theirs: BubbleColor::Network,
+            bubble_opacity: 40,
+            ..Extras::default()
+        };
+        let text = export_toml(RICE, &palette, &Layout::default(), true, Density::Irc, &extras);
+        let table: toml::Table = toml::from_str(&text).unwrap();
+        let back: Extras = table["extras"].clone().try_into().unwrap();
+        assert_eq!(back, extras);
     }
 
     #[test]

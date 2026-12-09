@@ -260,6 +260,7 @@ pub(crate) fn pane<'a>(
     session: &'a Session,
     mesh: &'a mesh_ui::Mesh,
     footer: Element<'a, Message>,
+    tags: bool,
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
@@ -340,8 +341,8 @@ pub(crate) fn pane<'a>(
                 session,
                 open,
                 None,
-                channel.unread > 0 && !muted,
-                channel.mentions,
+                (channel.unread > 0 && !muted, channel.mentions),
+                tags,
                 p,
                 l,
             ));

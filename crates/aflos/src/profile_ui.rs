@@ -1215,12 +1215,19 @@ pub(crate) fn page<'a>(session: &'a Session, state: &'a App) -> Option<Element<'
         .padding(12)
         .into();
     Some(match &pr.confirm {
-        Some(url) => stack![shell, link_dialog(url, p, &state.layout)].into(),
+        // Opaque: the profile under the scrim takes no clicks, hover or wheel.
+        Some(url) => stack![shell, iced::widget::opaque(link_dialog(url, p, &state.layout))].into(),
         None => shell,
     })
 }
 
 /// "Open this link?" with the whole URL (PR6).
+/// Escape on a profile: closes the open-this-link confirm; false if it
+/// wasn't open.
+pub(crate) fn close_dialog(pr: &mut Profiles) -> bool {
+    pr.confirm.take().is_some()
+}
+
 fn link_dialog<'a>(url: &'a str, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let body = column![
         ui::sans(
