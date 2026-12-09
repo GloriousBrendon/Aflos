@@ -340,17 +340,20 @@ pub(crate) fn big(state: &App, network: Network) -> bool {
 fn bar<'a>(
     body: iced::widget::Column<'a, Message>,
     big: bool,
-    p: &theme::Palette,
+    p: &theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let (fill, edge) = (p.surface_alt(), p.border());
     container(body)
         .padding(12)
         .width(Length::Fill)
         .height(crate::fill_if(big))
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -516,10 +519,10 @@ fn call_bar<'a>(
     ]
     .spacing(8);
     body = picker(live, network, body, p, l);
-    if let Some(tiles) = video_tiles(video(state, network), big, p) {
+    if let Some(tiles) = video_tiles(video(state, network), big, p, l) {
         body = body.push(tiles);
     }
-    bar(body, big, p)
+    bar(body, big, p, l)
 }
 
 fn voice_bar<'a>(
@@ -563,7 +566,7 @@ fn voice_bar<'a>(
             ""
         };
         let who = crate::people::Person::Integration { network, id: m.id.clone(), name: m.name.clone() };
-        people = people.push(crate::people::on_right(text(format!("{}{mark}", m.name)).size(12).color(color), who));
+        people = people.push(crate::people::on_right(text(format!("{}{mark}", m.name)).size(12).color(color), who, l));
     }
     let mut body = column![
         row![
@@ -597,16 +600,16 @@ fn voice_bar<'a>(
                 button(text(label).size(12).color(p.text_bright()))
                     .on_press(msg(network, CallAct::Watch(s.id.clone(), !s.watching)))
                     .padding([4, 10])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         body = body.push(streams);
     }
     body = picker(live, network, body, p, l);
-    if let Some(tiles) = video_tiles(video(state, network), big, p) {
+    if let Some(tiles) = video_tiles(video(state, network), big, p, l) {
         body = body.push(tiles);
     }
-    bar(body, big, p)
+    bar(body, big, p, l)
 }
 
 /// The share picker, while it's open.
@@ -664,7 +667,7 @@ fn ring_bar<'a>(
         .spacing(10)
         .align_y(iced::Alignment::Center),
     ];
-    bar(body, false, p)
+    bar(body, false, p, l)
 }
 
 /// A section's voice rooms, each with who's in it; pressing one joins it.
@@ -723,6 +726,7 @@ pub(crate) fn rooms<'a>(
                         ..iced::Padding::ZERO
                     }),
                 who,
+                l,
             ));
         }
     }

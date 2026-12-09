@@ -163,13 +163,16 @@ fn code_tile<'a>(spec: &NetworkSpec, size: f32, p: &theme::Palette) -> Element<'
         .into()
 }
 
-fn badge<'a>(label: impl Into<String>, fg: iced::Color, fill: Option<iced::Color>, edge: iced::Color) -> Element<'a, Message> {
+fn badge<'a>(label: impl Into<String>, fg: iced::Color, fill: Option<iced::Color>, edge: iced::Color, l: &theme::Layout) -> Element<'a, Message> {
     container(ui::mono(label.into(), 10.0, fg).wrapping(text::Wrapping::None))
         .padding([1, 5])
-        .style(move |_| container::Style {
-            background: fill.map(Into::into),
-            border: iced::border::rounded(4).color(edge).width(if fill.is_some() { 0 } else { 1 }),
-            ..container::Style::default()
+        .style({
+            let radius = l.chip_radius();
+            move |_| container::Style {
+                background: fill.map(Into::into),
+                border: iced::border::rounded(radius).color(edge).width(if fill.is_some() { 0 } else { 1 }),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -177,6 +180,7 @@ fn badge<'a>(label: impl Into<String>, fg: iced::Color, fill: Option<iced::Color
 /// The page: connected accounts and the network grid. The setup panel is
 /// its own pane, beside it (`panel`).
 pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let selected = state.accounts.selected.unwrap_or_else(|| default_pick(state));
 
@@ -194,7 +198,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
         };
         let mut title = row![ui::sans(name, 14.0, Weight::Semibold, p.text_bright())].spacing(8).align_y(iced::Alignment::Center);
         if spec.id == "mesh" {
-            title = title.push(badge("PRIMARY", p.accent_text(), Some(p.accent()), p.accent()));
+            title = title.push(badge("PRIMARY", p.accent_text(), Some(p.accent()), p.accent(), l));
         }
         let sub: Element<'a, Message> = if warn {
             ui::mono(format!("{label} · {meta}"), 11.0, color).into()
@@ -217,7 +221,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
             button(ui::sans("⋯", 16.0, Weight::Semibold, p.text()))
                 .on_press(Message::AccountsPick(spec.id))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         );
         if count > 0 {
             rows = rows.push(ui::hline(p));
@@ -267,7 +271,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
             button(ui::sans("⋯", 16.0, Weight::Semibold, p.text()))
                 .on_press(Message::AccountsPick(pick))
                 .padding([4, 10])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         ]
         .spacing(14)
         .align_y(iced::Alignment::Center);
@@ -278,9 +282,12 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
         count += 1;
     }
     let edge = p.border();
-    let connected = container(rows).style(move |_| container::Style {
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    let connected = container(rows).style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     });
 
     // Add a network: four to a row, or two when the window's narrow.
@@ -312,14 +319,15 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
 }
 
 fn network_card<'a>(state: &'a App, spec: &'static NetworkSpec, on: bool) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let linked = matches!(spec_link(state, spec), Some(Link::Linked { .. } | Link::Connecting));
     let tag = if spec.soon() {
-        badge("soon", p.text_muted(), None, p.border())
+        badge("soon", p.text_muted(), None, p.border(), l)
     } else if linked {
-        badge("linked", p.success(), None, theme::mix(p.success(), p.surface(), 0.6))
+        badge("linked", p.success(), None, theme::mix(p.success(), p.surface(), 0.6), l)
     } else {
-        badge("add", p.text_bright(), None, p.border_ctrl())
+        badge("add", p.text_bright(), None, p.border_ctrl(), l)
     };
     // "Soon" cards are dimmed but still open, to preview their sign-in.
     let name = if spec.soon() && !on { p.text() } else { p.text_bright() };
@@ -342,14 +350,17 @@ fn network_card<'a>(state: &'a App, spec: &'static NetworkSpec, on: bool) -> Ele
     .on_press(Message::AccountsPick(spec.id))
     .width(Length::FillPortion(1))
     .padding(12)
-    .style(move |_, status| button::Style {
-        background: match (fill, status) {
-            (Some(fill), _) => Some(fill.into()),
-            (None, button::Status::Hovered) => Some(hover.into()),
-            _ => None,
-        },
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..button::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_, status| button::Style {
+            background: match (fill, status) {
+                (Some(fill), _) => Some(fill.into()),
+                (None, button::Status::Hovered) => Some(hover.into()),
+                _ => None,
+            },
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..button::Style::default()
+        }
     })
     .into()
 }
@@ -411,9 +422,12 @@ pub(crate) fn panel<'a>(state: &'a App) -> Element<'a, Message> {
                 container(text("In development. This is the sign-in it will use; nothing to set up yet.").size(12).color(p.text()))
                     .padding([10, 12])
                     .width(Length::Fill)
-                    .style(move |_| container::Style {
-                        border: iced::border::rounded(8).color(edge).width(1),
-                        ..container::Style::default()
+                    .style({
+                        let radius = l.rounding;
+                        move |_| container::Style {
+                            border: iced::border::rounded(radius).color(edge).width(1),
+                            ..container::Style::default()
+                        }
                     }),
             );
         }
@@ -447,7 +461,7 @@ pub(crate) fn panel<'a>(state: &'a App) -> Element<'a, Message> {
                 button(ui::sans("Back", 14.0, Weight::Normal, p.text_bright()))
                     .on_press(Message::AccountsStep(at - 1))
                     .padding([10, 16])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         buttons = buttons.push(
@@ -491,11 +505,12 @@ fn progress<'a>(steps: &[Step], at: usize, p: &theme::Palette) -> Element<'a, Me
 
 /// Step 1, by how the network signs in.
 fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let field = |label: &'static str, placeholder: &'static str| {
         column![
             ui::mono(label, 11.0, p.text_muted()),
-            text_input(placeholder, "").padding([10, 12]).size(13),
+            text_input(placeholder, "").style(ui::input_style(p, l)).padding([10, 12]).size(13),
         ]
         .spacing(6)
     };
@@ -520,10 +535,13 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
             }
             column![
                 container(
-                    container(code).padding(12).style(move |_| container::Style {
-                        background: Some(light.into()),
-                        border: iced::border::rounded(8),
-                        ..container::Style::default()
+                    container(code).padding(12).style({
+                        let radius = l.rounding;
+                        move |_| container::Style {
+                            background: Some(light.into()),
+                            border: iced::border::rounded(radius),
+                            ..container::Style::default()
+                        }
                     })
                 )
                 .center_x(Length::Fill),
@@ -541,7 +559,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
             let input = |label: &'static str, placeholder: &'static str, value: &str, on: fn(String) -> Message, secure: bool| {
                 column![
                     ui::mono(label, 11.0, p.text_muted()),
-                    text_input(placeholder, value)
+                    text_input(placeholder, value).style(ui::input_style(p, l))
                         .id(iced::widget::Id::new(label))
                         .on_input(on)
                         .on_submit(Message::LoginSubmitted)
@@ -573,7 +591,7 @@ fn sign_in<'a>(state: &'a App, spec: &'static NetworkSpec, link: Option<&Link>) 
             button(container(ui::sans(format!("Sign in to {} in your browser", spec.name), 14.0, Weight::Semibold, p.text_bright())).center_x(Length::Fill))
                 .width(Length::Fill)
                 .padding(12)
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             text(spec.browser_note.unwrap_or_default()).size(13).color(p.text()),
         ]
         .spacing(12)
@@ -597,7 +615,7 @@ fn sync_switches<'a>(state: &'a App, spec: &'static NetworkSpec, network: Option
     for item in spec.sync {
         let on = network.is_none_or(|n| synced(state, n, item.key));
         let toggle = network.is_some().then_some(Message::ToggleSync(spec.id, item.key));
-        list = list.push(switch_row(item.label, "", on, toggle, p));
+        list = list.push(ui::switch_row(item.label, "", on, toggle, p));
     }
     list.into()
 }
@@ -639,6 +657,7 @@ fn manage<'a>(
     link: Option<&Link>,
     confirm: bool,
 ) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let (name, meta, status, color) = match link {
         Some(Link::Linked { name, meta }) => (name.clone(), meta.clone(), "● synced", p.success()),
@@ -670,15 +689,9 @@ fn manage<'a>(
     };
     col.push(Space::new().height(Length::Fill))
         .push(
-            button(container(ui::sans(label, 14.0, Weight::Semibold, danger)).center_x(Length::Fill))
-                .on_press(Message::SignOut(network))
+            ui::danger_button(container(ui::sans(label, 14.0, Weight::Semibold, danger)).center_x(Length::Fill), Some(Message::SignOut(network)), p, l)
                 .width(Length::Fill)
-                .padding([10, 16])
-                .style(move |_, status| button::Style {
-                    background: matches!(status, button::Status::Hovered).then(|| theme::alpha(danger, 0.12).into()),
-                    border: iced::border::rounded(6).color(danger).width(1),
-                    ..button::Style::default()
-                }),
+                .padding([10, 16]),
         )
         .push(
             text(match network {

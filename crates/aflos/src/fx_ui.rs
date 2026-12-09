@@ -263,27 +263,22 @@ fn flat<'a>(
     label: impl text::IntoFragment<'a>,
     msg: Option<Msg>,
     p: &'a theme::Palette,
+    l: &theme::Layout,
 ) -> Element<'a, Message> {
     button(text(label).size(12))
         .on_press_maybe(msg.map(to))
         .padding([4, 8])
-        .style(flat_button_style(p))
+        .style(flat_button_style(p, l))
         .into()
 }
 
 /// "Advanced: plugins", collapsed until opened.
-pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette) -> Element<'a, Message> {
+pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let fx = &mesh.fx;
-    let head = button(
-        text(format!(
-            "{} Advanced: plugins (VST3, CLAP)",
-            if fx.open { "▾" } else { "▸" }
-        ))
-        .size(13),
-    )
+    let head = button(ui::icon_text(ui::chevron(fx.open), "Advanced: plugins (VST3, CLAP)", 13.0, p.text()))
     .on_press(to(Msg::Toggle))
     .padding([4, 0])
-    .style(flat_button_style(p));
+    .style(flat_button_style(p, l));
     if !fx.open {
         return head.into();
     }
@@ -323,7 +318,7 @@ pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette) -> Elemen
         ]
         .spacing(8);
     if matches!(state, "bypassed" | "failed") {
-        status_row = status_row.push(flat("Restart plugins", Some(Msg::Restart), p));
+        status_row = status_row.push(flat("Restart plugins", Some(Msg::Restart), p, l));
     }
     col = col.push(status_row);
     for (i, plugin) in fx.chain.iter().enumerate() {
@@ -335,16 +330,12 @@ pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette) -> Elemen
             text(plugin.format.to_uppercase())
                 .size(11)
                 .color(p.text_muted()),
-            flat(
-                if plugin.on { "☑ on" } else { "☐ off" },
-                Some(Msg::On(i, !plugin.on)),
-                p
-            ),
-            flat("↑", Some(Msg::Move(i, true)), p),
-            flat("↓", Some(Msg::Move(i, false)), p),
-            flat("Edit", editable.then_some(Msg::Edit(i)), p),
-            flat("Parameters", editable.then_some(Msg::Params(i)), p),
-            flat("Remove", Some(Msg::Remove(i)), p),
+            ui::toggle(if plugin.on { "on" } else { "off" }, plugin.on, Some(to(Msg::On(i, !plugin.on))), p, l),
+            flat("↑", Some(Msg::Move(i, true)), p, l),
+            flat("↓", Some(Msg::Move(i, false)), p, l),
+            flat("Edit", editable.then_some(Msg::Edit(i)), p, l),
+            flat("Parameters", editable.then_some(Msg::Params(i)), p, l),
+            flat("Remove", Some(Msg::Remove(i)), p, l),
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center);
@@ -387,9 +378,9 @@ pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette) -> Elemen
         pick_list(fx.found.clone(), fx.pick.clone(), |f| to(Msg::Pick(f)))
             .placeholder("Add a plugin…")
             .width(320),
-        flat("Add", fx.pick.as_ref().map(|_| Msg::Add), p),
-        flat("Add folder…", Some(Msg::AddFolder), p),
-        flat("Rescan", Some(Msg::Rescan), p),
+        flat("Add", fx.pick.as_ref().map(|_| Msg::Add), p, l),
+        flat("Add folder…", Some(Msg::AddFolder), p, l),
+        flat("Rescan", Some(Msg::Rescan), p, l),
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center);

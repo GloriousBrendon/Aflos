@@ -337,24 +337,22 @@ mod tests {
 }
 
 /// Settings: the two keys, each with Change (then press a key) and Clear.
-pub(crate) fn settings<'a>(keys: &Keys, p: &'a theme::Palette) -> Element<'a, Message> {
+pub(crate) fn settings<'a>(keys: &Keys, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let line = |label: &'static str, which: Which, now: Option<&str>| {
         let shown = if keys.capturing == Some(which) {
             "press a key… (Esc to cancel)".to_string()
         } else {
             now.unwrap_or("none").to_string()
         };
-        iced::widget::row![
-            text(label).size(13).width(150),
-            ui::mono(shown, 12.0, p.text_bright()).width(220),
-            button(text("Change").size(12)).on_press(Message::Keys(Msg::Capture(Some(which)))).padding([2, 8]).style(flat_button_style(p)),
+        let buttons = iced::widget::row![
+            button(text("Change").size(12)).on_press(Message::Keys(Msg::Capture(Some(which)))).padding([2, 8]).style(flat_button_style(p, l)),
             button(text(if which == Which::Ptt { "Reset" } else { "Clear" }).size(12))
                 .on_press(Message::Keys(Msg::Clear(which)))
                 .padding([2, 8])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         ]
-        .spacing(10)
-        .align_y(iced::Alignment::Center)
+        .spacing(10);
+        ui::setting_line(label, shown, buttons, p)
     };
     let note = if keys.global {
         "Both keys work while Aflos is in the background."

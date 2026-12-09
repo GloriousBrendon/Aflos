@@ -293,7 +293,7 @@ pub(crate) fn pane<'a>(
         .style(button::text);
     let header = column![
         row![
-            ui::sans(&space.name, 15.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
+            ui::sans(&space.name, ui::T_LG, Weight::Semibold, p.text_bright()).width(Length::Fill),
             mute,
             gear
         ]
@@ -351,7 +351,7 @@ pub(crate) fn pane<'a>(
     if may(space).admin {
         list = list.push(quick_channel(&mesh.space_form, &space.id, p, l));
     }
-    list = list.push(members(session, mesh, space, p));
+    list = list.push(members(session, mesh, space, p, l));
     column![
         header,
         ui::hline(p),
@@ -380,7 +380,7 @@ fn quick_channel<'a>(
         return ui::row_button(line, open, false, p, l).into();
     };
     let space = space.to_owned();
-    let typed = text_input("channel name", name)
+    let typed = text_input("channel name", name).style(ui::input_style(p, l))
         .id(iced::widget::Id::new(QUICK_FIELD))
         .on_input(move |v| Message::MeshSpace(Msg::Quick(Some((space.clone(), v)))))
         .on_submit(Message::MeshSpace(Msg::QuickCreate))
@@ -389,8 +389,8 @@ fn quick_channel<'a>(
     let ready = !name.trim().is_empty();
     row![
         typed,
-        act("Add", p.accent(), ready.then_some(Msg::QuickCreate), p),
-        act("Cancel", p.text_muted(), Some(Msg::Quick(None)), p),
+        act("Add", p.accent(), ready.then_some(Msg::QuickCreate), p, l),
+        act("Cancel", p.text_muted(), Some(Msg::Quick(None)), p, l),
     ]
     .spacing(4)
     .align_y(iced::Alignment::Center)
@@ -789,11 +789,12 @@ fn act<'a>(
     color: iced::Color,
     msg: Option<Msg>,
     p: &'a theme::Palette,
+    l: &theme::Layout,
 ) -> Element<'a, Message> {
     button(ui::sans(label.into(), 12.0, Weight::Normal, color))
         .on_press_maybe(msg.map(Message::MeshSpace))
         .padding([4, 10])
-        .style(flat_button_style(p))
+        .style(flat_button_style(p, l))
         .into()
 }
 
@@ -803,8 +804,9 @@ fn input<'a>(
     value: &str,
     on: fn(String) -> Msg,
     submit: Msg,
+    (p, l): (&theme::Palette, &theme::Layout),
 ) -> Element<'a, Message> {
-    text_input(placeholder, value)
+    text_input(placeholder, value).style(ui::input_style(p, l))
         .id(iced::widget::Id::new(id))
         .on_input(move |v| Message::MeshSpace(on(v)))
         .on_submit(Message::MeshSpace(submit))
@@ -822,22 +824,23 @@ fn line<'a>(label: String, p: &theme::Palette) -> iced::widget::Row<'a, Message>
 
 /// "New Space" on Home, under the friends.
 pub(crate) fn new_space(state: &App) -> Element<'_, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     match &state.mesh.space_form.new_space {
-        None => act("New Space", p.accent(), Some(Msg::NewSpace(true)), p),
+        None => act("New Space", p.accent(), Some(Msg::NewSpace(true)), p, l),
         Some(name) => {
             let ready = !name.trim().is_empty();
             column![
                 ui::mono("NEW SPACE: ITS NAME", 11.0, p.text_muted()),
-                input(NEW_SPACE_FIELD, "", name, Msg::NewSpaceName, Msg::NewSpaceCreate),
+                input(NEW_SPACE_FIELD, "", name, Msg::NewSpaceName, Msg::NewSpaceCreate, (p, l)),
                 row![
                     act(
                         "Create",
                         p.accent(),
                         ready.then_some(Msg::NewSpaceCreate),
-                        p
+                        p, l
                     ),
-                    act("Cancel", p.text_bright(), Some(Msg::NewSpace(false)), p),
+                    act("Cancel", p.text_bright(), Some(Msg::NewSpace(false)), p, l),
                 ]
                 .spacing(4),
             ]
@@ -853,7 +856,7 @@ fn members<'a>(
     session: &'a Session,
     mesh: &mesh_ui::Mesh,
     space: &mesh::Space,
-    p: &theme::Palette,
+    p: &theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let title = format!("members — {}", space.members.len());
     let mut list = column![ui::section(&title, p)].spacing(2);
@@ -897,7 +900,7 @@ fn members<'a>(
             row = row.push(ui::swatch(dot, 8.0, 8.0, 4.0));
         }
         let who = crate::people::Person::Mesh(m.id.clone());
-        list = list.push(crate::people::on_right(container(row).padding([3, 8]), who));
+        list = list.push(crate::people::on_right(container(row).padding([3, 8]), who, l));
     }
     list.into()
 }
@@ -907,34 +910,37 @@ fn edits<'a>(
     row: iced::widget::Row<'a, Message>,
     id: &str,
     name: &str,
-    p: &'a theme::Palette,
+    p: &'a theme::Palette, l: &theme::Layout,
 ) -> iced::widget::Row<'a, Message> {
     row.push(act(
         "↑",
         p.text(),
         Some(Msg::Shift(id.to_string(), true)),
         p,
+        l,
     ))
     .push(act(
         "↓",
         p.text(),
         Some(Msg::Shift(id.to_string(), false)),
         p,
+        l,
     ))
     .push(act(
         "Rename",
         p.text(),
         Some(Msg::RenameStart(id.to_string(), name.to_string())),
         p,
+        l,
     ))
 }
 
 /// The rename field, if `id` is the one being renamed.
-fn renaming<'a>(f: &Form, id: &str, p: &'a theme::Palette) -> Option<Element<'a, Message>> {
+fn renaming<'a>(f: &Form, id: &str, p: &'a theme::Palette, l: &theme::Layout) -> Option<Element<'a, Message>> {
     let (_, name) = f.renaming.as_ref().filter(|(r, _)| r == id)?;
-    let save = act("Save", p.accent(), Some(Msg::RenameDone), p);
+    let save = act("Save", p.accent(), Some(Msg::RenameDone), p, l);
     Some(
-        row![input(RENAME_FIELD, "", name, Msg::RenameText, Msg::RenameDone), save]
+        row![input(RENAME_FIELD, "", name, Msg::RenameText, Msg::RenameDone, (p, l)), save]
             .spacing(6)
             .into(),
     )
@@ -959,6 +965,7 @@ fn category_picks(space: &mesh::Space, none: &str) -> Vec<Pick> {
 /// A Space's settings, in the chat pane while they're open for the Space
 /// picked on the rail.
 pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Element<'a, Message>> {
+    let l = &state.layout;
     let (mesh, p) = (&state.mesh, &state.palette);
     let f = &mesh.space_form;
     let id =
@@ -971,7 +978,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
         Weight::Semibold,
         p.text_bright(),
     );
-    let close = act("Close", p.text_bright(), Some(Msg::Settings(None)), p);
+    let close = act("Close", p.text_bright(), Some(Msg::Settings(None)), p, l);
     let mut col = column![row![title.width(Length::Fill), close].align_y(iced::Alignment::Center)]
         .spacing(10);
     if let Some(status) = &session.status {
@@ -981,33 +988,21 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
         let ended = "The owner ended this Space: nothing in it changes any more.";
         col = col.push(text(ended).size(13).color(p.text_muted()));
     }
-    let add = |label: &'static str, msg: Msg| act(label, p.accent(), Some(msg), p);
+    let add = |label: &'static str, msg: Msg| act(label, p.accent(), Some(msg), p, l);
     if may.admin {
-        let mark = if space.members_may_add { "☑" } else { "☐" };
         col = col
             .push(ui::section("name", p))
             .push(
                 row![
-                    input("space-name", "", &f.name, Msg::Name, Msg::Rename),
+                    input("space-name", "", &f.name, Msg::Name, Msg::Rename, (p, l)),
                     add("Rename", Msg::Rename)
                 ]
                 .spacing(6),
             )
-            .push(act(
-                format!("{mark} Members may add their friends"),
-                p.text(),
-                Some(Msg::MembersMayAdd(!space.members_may_add)),
-                p,
-            ));
+            .push(ui::toggle("Members may add their friends", space.members_may_add, Some(Message::MeshSpace(Msg::MembersMayAdd(!space.members_may_add))), p, l));
         if may.owner {
-            let mark = if space.direct_allowed { "☑" } else { "☐" };
             col = col
-                .push(act(
-                    format!("{mark} Allow direct connections with members"),
-                    p.text(),
-                    Some(Msg::Direct(!space.direct_allowed)),
-                    p,
-                ))
+                .push(ui::toggle("Allow direct connections with members", space.direct_allowed, Some(Message::MeshSpace(Msg::Direct(!space.direct_allowed))), p, l))
                 .push(
                     text("Members who are friends connect directly in this Space: faster voice, and they can learn each other's IP address. Members who aren't friends stay relayed.")
                         .size(12)
@@ -1023,10 +1018,11 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                 p.danger(),
                 Some(Msg::CategoryDelete(c.id.clone())),
                 p,
+                l,
             );
-            col = col.push(match renaming(f, &c.id, p) {
+            col = col.push(match renaming(f, &c.id, p, l) {
                 Some(editing) => editing,
-                None => edits(line(c.name.clone(), p), &c.id, &c.name, p)
+                None => edits(line(c.name.clone(), p), &c.id, &c.name, p, l)
                     .push(delete)
                     .into(),
             });
@@ -1037,6 +1033,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
             &f.category,
             Msg::CategoryName,
             Msg::CategoryCreate,
+            (p, l),
         );
         col = col.push(row![new, add("Add", Msg::CategoryCreate)].spacing(6));
 
@@ -1051,30 +1048,30 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
             } else {
                 "everyone posts"
             };
-            if let Some(editing) = renaming(f, &c.id, p) {
+            if let Some(editing) = renaming(f, &c.id, p, l) {
                 col = col.push(editing);
                 continue;
             }
             col = col.push(
-                edits(line(format!("# {}", c.name), p), &c.id, &c.name, p)
+                edits(line(format!("# {}", c.name), p), &c.id, &c.name, p, l)
                     .push(pick_list(picks.clone(), at, moved).padding(4))
                     .push(act(
                         who,
                         p.text(),
                         Some(Msg::ChannelPost(c.id.clone(), !c.admins_post)),
                         p,
+                        l,
                     ))
                     .push(act(
                         "Delete",
                         p.danger(),
                         Some(Msg::ChannelDelete(c.id.clone())),
                         p,
+                        l,
                     )),
             );
         }
         let at = picks.iter().find(|k| k.id == f.channel_category).cloned();
-        let mark = if f.channel_admins { "☑" } else { "☐" };
-        let voice = if f.channel_voice { "☑" } else { "☐" };
         col = col.push(
             row![
                 input(
@@ -1083,20 +1080,10 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                     &f.channel,
                     Msg::ChannelName,
                     Msg::ChannelCreate
-                ),
+                , (p, l)),
                 pick_list(picks, at, |k| Message::MeshSpace(Msg::ChannelCategory(k))).padding(4),
-                act(
-                    format!("{mark} admins only"),
-                    p.text(),
-                    Some(Msg::ChannelAdmins(!f.channel_admins)),
-                    p
-                ),
-                act(
-                    format!("{voice} voice"),
-                    p.text(),
-                    Some(Msg::ChannelVoice(!f.channel_voice)),
-                    p
-                ),
+                ui::toggle("admins only", f.channel_admins, Some(Message::MeshSpace(Msg::ChannelAdmins(!f.channel_admins))), p, l),
+                ui::toggle("voice", f.channel_voice, Some(Message::MeshSpace(Msg::ChannelVoice(!f.channel_voice))), p, l),
                 add("Add", Msg::ChannelCreate),
             ]
             .spacing(6)
@@ -1131,6 +1118,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                 p.accent(),
                 f.add.as_ref().map(|_| Msg::Add),
                 p,
+                l,
             );
             col = col.push(row![pick, go].spacing(6).align_y(iced::Alignment::Center));
             if space.direct_allowed {
@@ -1155,6 +1143,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                     p.text(),
                     Some(Msg::Role(m.id.clone(), !admin)),
                     p,
+                    l,
                 ));
                 let what = format!("transfer:{}", m.id);
                 let (label, color) = if f.confirm.as_deref() == Some(what.as_str()) {
@@ -1162,13 +1151,13 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                 } else {
                     ("Make owner", p.text())
                 };
-                row = row.push(act(label, color, Some(Msg::Confirm(Some(what))), p));
+                row = row.push(act(label, color, Some(Msg::Confirm(Some(what))), p, l));
             }
             if over(&may, &m.role) {
                 row = row
-                    .push(act("Kick", p.text(), Some(Msg::Kick(m.id.clone())), p))
-                    .push(act("Ban", p.danger(), Some(Msg::Ban(m.id.clone())), p))
-                    .push(crate::profile_ui::hide_controls(&space.id, m, p));
+                    .push(act("Kick", p.text(), Some(Msg::Kick(m.id.clone())), p, l))
+                    .push(act("Ban", p.danger(), Some(Msg::Ban(m.id.clone())), p, l))
+                    .push(crate::profile_ui::hide_controls(&space.id, m, p, l));
             }
             // Add friend (SPEC-social revision 3): they see nothing unless
             // they add us too.
@@ -1184,7 +1173,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                             m.id.clone(),
                         )))
                         .padding([4, 10])
-                        .style(flat_button_style(p)),
+                        .style(flat_button_style(p, l)),
                 );
             }
             // A report goes to the owner, so not about them, nor by them.
@@ -1194,6 +1183,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                     p.text(),
                     Some(Msg::ReportStart(m.id.clone())),
                     p,
+                    l,
                 ));
             }
         }
@@ -1201,14 +1191,13 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
         if let Some((who, reason, include)) = &f.report
             && *who == m.id
         {
-            let mark = if *include { "☑" } else { "☐" };
             col = col
-                .push(input("space-report", "Why? Only the owner sees this.", reason, Msg::ReportReason, Msg::ReportSend))
+                .push(input("space-report", "Why? Only the owner sees this.", reason, Msg::ReportReason, Msg::ReportSend, (p, l)))
                 .push(
                     row![
-                        act(format!("{mark} Include their recent messages"), p.text(), Some(Msg::ReportInclude(!include)), p),
-                        act("Send to the owner", p.accent(), Some(Msg::ReportSend), p),
-                        act("Cancel", p.text_bright(), Some(Msg::ReportCancel), p),
+                        ui::toggle("Include their recent messages", *include, Some(Message::MeshSpace(Msg::ReportInclude(!include))), p, l),
+                        act("Send to the owner", p.accent(), Some(Msg::ReportSend), p, l),
+                        act("Cancel", p.text_bright(), Some(Msg::ReportCancel), p, l),
                     ]
                     .spacing(6),
                 )
@@ -1233,6 +1222,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
                 p.text(),
                 Some(Msg::ReportDismiss(r.from.clone(), r.at)),
                 p,
+                l,
             );
             col = col.push(
                 row![
@@ -1249,7 +1239,7 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
     if may.admin && !space.bans.is_empty() {
         col = col.push(ui::section("banned", p));
         for b in &space.bans {
-            let unban = act("Unban", p.text(), Some(Msg::Unban(b.clone())), p);
+            let unban = act("Unban", p.text(), Some(Msg::Unban(b.clone())), p, l);
             col = col.push(line(name_in(mesh, Some(space), b), p).push(unban));
         }
     }
@@ -1266,10 +1256,10 @@ pub(crate) fn settings<'a>(session: &'a Session, state: &'a App) -> Option<Eleme
             if asked { sure } else { label },
             p.danger(),
             Some(Msg::Confirm(Some(what.to_string()))),
-            p
+            p, l
         )];
         if asked {
-            end = end.push(act("Cancel", p.text_bright(), Some(Msg::Confirm(None)), p));
+            end = end.push(act("Cancel", p.text_bright(), Some(Msg::Confirm(None)), p, l));
         }
         col = col.push(ui::hline(p)).push(end);
     }

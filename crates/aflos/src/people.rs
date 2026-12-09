@@ -55,13 +55,14 @@ pub(crate) fn sender(m: &TimelineMessage) -> Option<Person> {
 /// Makes `content` open `who`'s menu on a right-click.
 /// Lit with a faint bar while the pointer is on them, so it's plain whose
 /// volume or menu you're about to reach (a voice room's people, say).
-pub(crate) fn on_right<'a>(content: impl Into<Element<'a, Message>>, who: Person) -> Element<'a, Message> {
+pub(crate) fn on_right<'a>(content: impl Into<Element<'a, Message>>, who: Person, l: &theme::Layout) -> Element<'a, Message> {
     // Drawn over the row (`hover` passes clicks through), so it's see-through.
-    let bar = container(Space::new()).width(Length::Fill).height(Length::Fill).style(|t: &IcedTheme| {
+    let radius = l.control_radius();
+    let bar = container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |t: &IcedTheme| {
         let ink = t.palette().text;
         container::Style {
             background: Some(iced::Color { a: 0.08, ..ink }.into()),
-            border: iced::border::rounded(6),
+            border: iced::border::rounded(radius),
             ..container::Style::default()
         }
     });
@@ -328,7 +329,7 @@ pub(crate) fn card<'a>(
                 None => container(Space::new()).width(Length::Fill).height(60).style(move |_| container::Style { background: Some(accent.into()), ..container::Style::default() }).into(),
             };
             col = col.push(stack![banner, container(close).width(Length::Fill).align_x(iced::alignment::Horizontal::Right).padding(4)]);
-            let mut names = column![ui::sans(pr.name.clone(), 18.0, Weight::Semibold, p.text_bright())].spacing(2);
+            let mut names = column![ui::sans(pr.name.clone(), ui::T_XL, Weight::Semibold, p.text_bright())].spacing(2);
             let handle = [pr.username.as_str(), pr.pronouns.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             if !handle.is_empty() {
                 names = names.push(ui::mono(handle, 11.0, p.text_muted()));
@@ -356,7 +357,7 @@ pub(crate) fn card<'a>(
             if pr.note.is_some() {
                 col = col.push(column![
                     ui::section("note (only you see it)", p),
-                    iced::widget::text_input("Click to add a note", &session.card_note)
+                    iced::widget::text_input("Click to add a note", &session.card_note).style(ui::input_style(p, l))
                         .on_input(|t| Message::People(Msg::Note(t)))
                         .on_submit(Message::People(Msg::NoteSave))
                         .size(13),
@@ -364,7 +365,7 @@ pub(crate) fn card<'a>(
             }
             let person = Person::Integration { network, id: who.to_owned(), name: pr.name.clone() };
             col = col.push(
-                button(text("More…").size(12)).on_press(Message::People(Msg::Open(person))).padding([4, 10]).style(flat_button_style(p)),
+                button(text("More…").size(12)).on_press(Message::People(Msg::Open(person))).padding([4, 10]).style(flat_button_style(p, l)),
             );
         }
     }

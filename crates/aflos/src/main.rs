@@ -4932,7 +4932,7 @@ fn shortcut(key: keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messag
 /// Rooms and spaces whose name contains the jump query, most recent first.
 /// One Ctrl+K result: how it shows and what picking it does.
 struct JumpHit {
-    icon: &'static str,
+    icon: ui::Icon,
     label: String,
     tag: &'static str,
     go: Message,
@@ -4946,7 +4946,7 @@ fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
         .rooms
         .iter()
         .map(|room| JumpHit {
-            icon: if room.is_space { "◆" } else if room.is_direct { "@" } else { "#" },
+            icon: if room.is_space { ui::Icon::Users } else if room.is_direct { ui::Icon::At } else { ui::Icon::Hash },
             label: room.name.clone(),
             tag: room.network.tag(),
             go: Message::JumpTo(room.id.clone()),
@@ -4962,7 +4962,7 @@ fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
                 .map(|c| {
                     let dm = c.kind == aflos_integration::ChatKind::Direct;
                     JumpHit {
-                        icon: if dm { "@" } else { "#" },
+                        icon: if dm { ui::Icon::At } else { ui::Icon::Hash },
                         label: c.name.clone(),
                         tag: network.tag(),
                         go: Message::WebChatSelected(WebChat {
@@ -4983,7 +4983,7 @@ fn jump_matches(session: &Session, state: &App) -> Vec<JumpHit> {
                 .iter()
                 .filter(|s| !s.home)
                 .map(|s| JumpHit {
-                    icon: "◆",
+                    icon: ui::Icon::Users,
                     label: s.name.clone(),
                     tag: network.tag(),
                     go: Message::IntegrationSection(network, s.id.clone()),
@@ -5033,6 +5033,7 @@ fn view(state: &App, _: iced::window::Id) -> Element<'_, Message> {
 /// What files dragged over the window would do: "Drop to send to <chat>",
 /// or why they can't go.
 fn drop_overlay(state: &App) -> Element<'_, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let (line, ok) = match &state.screen {
         Screen::LoggedIn(session) => match drop_target(session) {
@@ -5046,9 +5047,12 @@ fn drop_overlay(state: &App) -> Element<'_, Message> {
     container(
         container(ui::sans(line, 20.0, Weight::Semibold, if ok { p.text_bright() } else { p.warning() }))
             .padding([24, 32])
-            .style(move |_| container::Style {
-                border: iced::border::rounded(12).color(edge).width(2),
-                ..container::Style::default()
+            .style({
+                let radius = l.control_radius();
+                move |_| container::Style {
+                    border: iced::border::rounded(radius).color(edge).width(2),
+                    ..container::Style::default()
+                }
             }),
     )
     .center(Length::Fill)
@@ -5070,34 +5074,34 @@ fn session_view<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message
     // `responsive` gives us the window size, so side panes can drop out on
     // narrow windows and leave the chat usable.
     responsive(move |size| {
-        let wide = size.width > 1100.0;
+        let wide = size.width > theme::WIDE;
         let panes: Element<'_, Message> = if session.show_settings {
             settings_shell(session, state, size.width)
         } else {
             let rail = rail_view(session, state, p, l, x.show_network_tags);
             let mut panes = row![
-                tile(session, Pane::Rail, rail, 64.0 + 2.0 * l.border_size, p, l, x),
-                tile(session, Pane::Channels, channel_pane(session, state, p, l), 248.0, p, l, x),
+                tile(session, Pane::Rail, rail, theme::RAIL_W + 2.0 * l.border_size, p, l, x),
+                tile(session, Pane::Channels, channel_pane(session, state, p, l), theme::CHANNELS_W, p, l, x),
                 tile(session, Pane::Chat, chat_pane(session, state), 0.0, p, l, x),
             ]
             .spacing(l.gaps_out)
             .height(Length::Fill);
             if let Some(pins) = session.pins.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::pins(pins, p, l), 300.0, p, l, x));
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::pins(pins, p, l), theme::SIDE_W, p, l, x));
             } else if let Some(search) = session.search.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::search(search, p, l), 300.0, p, l, x));
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::search(search, p, l), theme::SIDE_W, p, l, x));
             } else if let Some(threads) = session.threads.as_ref().filter(|_| wide) {
-                panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), 260.0, p, l, x));
+                panes = panes.push(tile(session, Pane::Members, integrations::panes::threads(threads, session, p, l), theme::SIDE_W, p, l, x));
             } else if session.show_members && session.selected_room.is_some() && wide {
                 let members = member_pane(session, p, x.show_network_tags);
-                panes = panes.push(tile(session, Pane::Members, members, 236.0, p, l, x));
+                panes = panes.push(tile(session, Pane::Members, members, theme::MEMBERS_W, p, l, x));
             } else if let Some(members) = session
                 .active_section
                 .as_ref()
                 .filter(|_| session.show_members && wide)
                 .and_then(|(n, s)| integrations::panes::members(session, state, *n, s, p, l))
             {
-                panes = panes.push(tile(session, Pane::Members, members, 236.0, p, l, x));
+                panes = panes.push(tile(session, Pane::Members, members, theme::MEMBERS_W, p, l, x));
             }
             panes.into()
         };
@@ -5193,7 +5197,7 @@ fn status_chip<'a>(status: &str, p: &theme::Palette, l: &theme::Layout) -> Eleme
 fn jump_palette<'a>(session: &'a Session, state: &'a App, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let query = session.jump.as_deref().unwrap_or_default();
     let mut list = column![
-        text_input("search people, chats, groups, servers…", query)
+        text_input("search people, chats, groups, servers…", query).style(ui::input_style(p, l))
             .id(iced::widget::Id::new(JUMP_INPUT))
             .on_input(Message::JumpInput)
             .on_submit(Message::JumpSubmit)
@@ -5205,7 +5209,7 @@ fn jump_palette<'a>(session: &'a Session, state: &'a App, p: &theme::Palette, l:
     let empty = matches.is_empty();
     for (i, hit) in matches.into_iter().enumerate() {
         let mut line = row![
-            ui::mono(hit.icon, 13.0, p.text_muted()),
+            ui::icon(hit.icon, ui::ICON_SM, p.text_muted()),
             ui::sans(hit.label, 14.0, Weight::Normal, p.text_bright()).width(Length::Fill),
             ui::mono(hit.tag, 10.0, p.text_muted()),
         ]
@@ -5222,7 +5226,7 @@ fn jump_palette<'a>(session: &'a Session, state: &'a App, p: &theme::Palette, l:
     let scrim = theme::alpha(p.background(), 0.6);
     mouse_area(
         container(iced::widget::opaque(
-            ui::pane(list.padding(10), true, p, l, false).max_width(560),
+            ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD),
         ))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -5286,7 +5290,7 @@ fn new_chat_picker<'a>(picker: &'a NewChat, p: &theme::Palette, l: &theme::Layou
                 picker.network.spec().name
             ),
             &picker.query,
-        )
+        ).style(ui::input_style(p, l))
             .id(iced::widget::Id::new(NEW_CHAT_INPUT))
             .on_input(Message::NewChatQuery)
             .on_submit_maybe(first.filter(|_| !picker.busy).map(Message::NewChatStart))
@@ -5303,7 +5307,7 @@ fn new_chat_picker<'a>(picker: &'a NewChat, p: &theme::Palette, l: &theme::Layou
     let mut first_row = true;
     if let Some(number) = number {
         let line = row![
-            ui::mono("+", 13.0, p.text_muted()),
+            ui::icon(ui::Icon::Plus, ui::ICON_SM, p.text_muted()),
             ui::sans(
                 format!("Message {number} on {}", picker.network.spec().name),
                 14.0,
@@ -5320,7 +5324,7 @@ fn new_chat_picker<'a>(picker: &'a NewChat, p: &theme::Palette, l: &theme::Layou
     }
     for contact in &picker.contacts {
         let mut line = row![
-            ui::mono("@", 13.0, p.text_muted()),
+            ui::icon(ui::Icon::At, ui::ICON_SM, p.text_muted()),
             ui::sans(&contact.name, 14.0, Weight::Normal, p.text_bright()).width(Length::Fill),
             ui::mono(&contact.detail, 11.0, p.text_muted()),
         ]
@@ -5339,7 +5343,7 @@ fn new_chat_picker<'a>(picker: &'a NewChat, p: &theme::Palette, l: &theme::Layou
     }
     let scrim = theme::alpha(p.background(), 0.6);
     mouse_area(
-        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(560)))
+        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD)))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -5367,7 +5371,7 @@ fn forward_picker<'a>(
         .take(12)
         .collect();
     let mut list = column![
-        text_input("forward to…", query)
+        text_input("forward to…", query).style(ui::input_style(p, l))
             .id(iced::widget::Id::new(FORWARD_INPUT))
             .on_input(Message::ForwardQuery)
             .on_submit_maybe(matches.first().map(|c| Message::ForwardTo(c.id.to_owned())))
@@ -5377,7 +5381,7 @@ fn forward_picker<'a>(
     .spacing(2);
     for (i, chat) in matches.iter().enumerate() {
         let mut line = row![
-            ui::mono(if chat.group { "#" } else { "@" }, 13.0, p.text_muted()),
+            ui::icon(if chat.group { ui::Icon::Hash } else { ui::Icon::At }, ui::ICON_SM, p.text_muted()),
             ui::sans(chat.name, 14.0, Weight::Normal, p.text_bright()).width(Length::Fill),
         ]
         .spacing(10)
@@ -5392,7 +5396,7 @@ fn forward_picker<'a>(
     }
     let scrim = theme::alpha(p.background(), 0.6);
     mouse_area(
-        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(560)))
+        container(iced::widget::opaque(ui::pane(list.padding(10), true, p, l, false).max_width(theme::MODAL_MD)))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
@@ -5429,7 +5433,7 @@ fn invite_card<'a>(room: &RoomSummary, p: &'a theme::Palette, l: &theme::Layout)
     let what = if room.is_space { "space" } else if room.is_direct { "DM" } else { "room" };
     container(
         column![
-            ui::sans(format!("You're invited to {}", room.name), 15.0, Weight::Semibold, p.text_bright()),
+            ui::sans(format!("You're invited to {}", room.name), ui::T_LG, Weight::Semibold, p.text_bright()),
             text(format!("Accept to join this {what} and read it, or decline to drop the invite."))
                 .size(13)
                 .color(p.text_muted()),
@@ -5443,7 +5447,7 @@ fn invite_card<'a>(room: &RoomSummary, p: &'a theme::Palette, l: &theme::Layout)
                 button(text("Decline").size(13))
                     .on_press(Message::PendingIgnore(room.id.clone()))
                     .padding([6, 12])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             ]
             .spacing(8),
         ]
@@ -5451,10 +5455,13 @@ fn invite_card<'a>(room: &RoomSummary, p: &'a theme::Palette, l: &theme::Layout)
     )
     .padding([12, 14])
     .width(Length::Fill)
-    .style(move |_| container::Style {
-        border: iced::border::rounded(8).color(edge).width(1),
-        background: Some(fill.into()),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            border: iced::border::rounded(radius).color(edge).width(1),
+            background: Some(fill.into()),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -5533,7 +5540,7 @@ fn top_bar<'a>(
     if let Some(index) = session.groups.iter().position(|g| g.id() == session.active_space.as_ref())
         && index > 0
     {
-        crumb = crumb.push(ui::chip(index.to_string(), p));
+        crumb = crumb.push(ui::chip(index.to_string(), p, l));
     }
     crumb = crumb.push(ui::mono(
         guild.unwrap_or_else(|| active_group(session).map_or("Home", |g| g.name())).to_lowercase(),
@@ -5565,12 +5572,12 @@ fn top_bar<'a>(
         chips = chips.push(connection_chip(*network, health(link), p));
     }
 
-    let (fill, edge, radius) = (p.background(), p.border_ctrl(), l.control_radius());
+    let (fill, edge, hover, radius) = (p.background(), p.border_ctrl(), p.hover(), l.control_radius());
     let search = button(
         row![
             ui::icon(ui::Icon::Search, 14.0, p.text_muted()),
             ui::mono("search people, chats, groups, servers", 12.0, p.text_muted()).width(Length::Fill),
-            ui::outline_chip(ui::mono("Ctrl K", 11.0, p.text_muted()), p),
+            ui::outline_chip(ui::mono("Ctrl K", 11.0, p.text_muted()), p, l),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
@@ -5578,8 +5585,8 @@ fn top_bar<'a>(
     .on_press(Message::OpenJump)
     .padding([4, 10])
     .width(Length::Fill)
-    .style(move |_, _| button::Style {
-        background: Some(fill.into()),
+    .style(move |_, status| button::Style {
+        background: Some(if status == button::Status::Hovered { hover } else { fill }.into()),
         border: iced::border::rounded(radius).color(edge).width(1),
         ..button::Style::default()
     });
@@ -5645,7 +5652,8 @@ fn connection_chip<'a>(
         Health::Partial => p.warning(),
         Health::Off => p.danger(),
     };
-    let (fill, edge, radius) = (p.panel_dim(), p.border_ctrl(), 999.0);
+    let (fill, edge, hover) = (p.panel_dim(), p.border_ctrl(), p.surface_alt());
+    let radius = ui::PILL;
     button(
         row![
             ui::swatch(dot, 7.0, 7.0, 3.5),
@@ -5658,7 +5666,7 @@ fn connection_chip<'a>(
     .on_press(Message::AccountsOpen(network.spec().id))
     .padding([5, 10])
     .style(move |_, status| button::Style {
-        background: Some(if matches!(status, button::Status::Hovered) { edge } else { fill }.into()),
+        background: Some(if matches!(status, button::Status::Hovered | button::Status::Pressed) { hover } else { fill }.into()),
         border: iced::border::rounded(radius).color(edge).width(1),
         ..button::Style::default()
     })
@@ -5811,7 +5819,7 @@ fn rail_folder<'a>(
 ) -> Element<'a, Message> {
     let head = column![
         rail_tile(icon, false, Some(Message::ToggleFolder(network)), p, l),
-        ui::mono(format!("{} {}", network.tag(), if open { "▾" } else { "▸" }), 10.0, p.text_muted()),
+        row![ui::mono(network.tag(), ui::T_XS, p.text_muted()), ui::icon(ui::chevron(open), ui::T_XS, p.text_muted())].align_y(iced::Alignment::Center),
     ]
     .spacing(2)
     .align_x(iced::Alignment::Center);
@@ -5897,7 +5905,7 @@ fn rail_tile<'a>(
     } else {
         theme::mix(p.surface(), p.surface_alt(), 0.4)
     };
-    let ring = if active { p.accent() } else { p.border_ctrl() };
+    let (ring, hover_ring, pressed) = (if active { p.accent() } else { p.border_ctrl() }, p.text_muted(), p.surface_alt());
     let radius = l.rounding;
     button(
         container(content)
@@ -5908,10 +5916,10 @@ fn rail_tile<'a>(
     .width(44)
     .height(44)
     .padding(0)
-    .style(move |_, _| button::Style {
-        background: Some(fill.into()),
+    .style(move |_, status| button::Style {
+        background: Some(if status == button::Status::Pressed { pressed } else { fill }.into()),
         border: iced::border::rounded(radius)
-            .color(ring)
+            .color(if !active && status == button::Status::Hovered { hover_ring } else { ring })
             .width(if active { 2 } else { 1 }),
         ..button::Style::default()
     })
@@ -5939,7 +5947,7 @@ fn channel_pane<'a>(
     }
     let group = active_group(session);
     let mut title = row![
-        ui::sans(group.map_or("Home", |g| g.name()), 15.0, Weight::Semibold, p.text_bright())
+        ui::sans(group.map_or("Home", |g| g.name()), ui::T_LG, Weight::Semibold, p.text_bright())
             .width(Length::Fill),
     ]
     .align_y(iced::Alignment::Center);
@@ -6112,13 +6120,16 @@ fn web_chat_row<'a>(
         let fill = p.danger();
         let badge =
             container(ui::mono_bold(format!("@{count}"), 11.0, p.background())).padding([1, 6]);
-        label = label.push(badge.style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(8),
-            ..container::Style::default()
+        label = label.push(badge.style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius),
+                ..container::Style::default()
+            }
         }));
     } else if count > 0 {
-        label = label.push(ui::chip(count.to_string(), p));
+        label = label.push(ui::chip(count.to_string(), p, l));
     }
     // Server channels need no tag; DMs and chats say where they're from
     // (unless Show platform tags is off).
@@ -6156,7 +6167,7 @@ fn channel_row<'a>(
     if room.is_invite {
         label = label.push(ui::mono("invite", 10.0, p.accent()));
     } else if unread {
-        label = label.push(ui::chip(room.unread_notifications.to_string(), p));
+        label = label.push(ui::chip(room.unread_notifications.to_string(), p, l));
     }
     ui::row_button(label, Message::RoomSelected(room.id.clone()), selected, p, l)
         .padding(iced::Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 0.0 })
@@ -6254,9 +6265,10 @@ fn user_panel<'a>(
     .align_y(iced::Alignment::Center);
     // Your picture and name open your profile's editor.
     let me = iced::widget::tooltip(
-        mouse_area(me)
+        button(me)
             .on_press(Message::Profile(crate::profile_ui::Msg::Edit))
-            .interaction(iced::mouse::Interaction::Pointer),
+            .padding([2, 4])
+            .style(flat_button_style(p, l)),
         container(text("Edit your profile").size(12)).padding([4, 8]),
         iced::widget::tooltip::Position::Top,
     );
@@ -6433,7 +6445,7 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
             .unwrap_or_default();
         let mut header = row![
             ui::icon(if room.is_direct { ui::Icon::At } else { ui::Icon::Hash }, 18.0, p.text_muted()),
-            ui::sans(&room.name, 15.0, Weight::Semibold, p.text_bright()),
+            ui::sans(&room.name, ui::T_LG, Weight::Semibold, p.text_bright()),
             text(topic).size(13).color(p.text_muted()).width(Length::Fill),
         ]
         .spacing(10)
@@ -6451,13 +6463,13 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
             button(ui::icon(ui::Icon::Users, 17.0, members_color))
                 .on_press(Message::ToggleMembers)
                 .padding(6)
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         );
         col = col.push(container(header).padding([10, 16])).push(ui::hline(p));
     }
 
     if let Some(call) = &session.call {
-        col = col.push(container(call_bar(call, p)).padding([8, 16]));
+        col = col.push(container(call_bar(call, p, l)).padding([8, 16]));
     }
     // Big: a call takes the chat pane, its video filling it.
     let mut big = false;
@@ -6474,14 +6486,14 @@ fn chat_pane<'a>(session: &'a Session, state: &'a App) -> Element<'a, Message> {
         return col.into();
     }
     if let Some(prompt) = &session.verification {
-        col = col.push(container(verification_banner(prompt, p)).padding([8, 16]));
+        col = col.push(container(verification_banner(prompt, p, l)).padding([8, 16]));
     }
 
     // Timeline, status line and composer: the same for a room or a Discord channel.
     let me = session.my_profile.as_ref().map(|me| &me.user_id);
     let body = |mut col: iced::widget::Column<'a, Message>, placeholder: String, typing: &'a [String]| {
         let timeline = scrollable(
-            container(timeline_view(session, me, state.density, &state.extras, p))
+            container(timeline_view(session, me, state.density, &state.extras, p, l))
                 .padding(iced::Padding { top: 16.0, right: 16.0, bottom: 8.0, left: 16.0 }),
         )
         .height(Length::Fill)
@@ -6553,7 +6565,6 @@ fn composer<'a>(
     p: &'a theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
-    let (muted, bright, selection) = (p.text_muted(), p.text_bright(), theme::alpha(p.accent(), 0.35));
     // Grows upward with the text (the timeline above gives way), then scrolls.
     let input = text_editor(&session.message_draft)
         .placeholder(placeholder)
@@ -6569,20 +6580,14 @@ fn composer<'a>(
         })
         .height(Length::Shrink)
         .max_height(220.0)
-        .padding(0)
+        .padding(l.gap())
         .size(14)
-        .style(move |_, _| text_editor::Style {
-            background: iced::Color::TRANSPARENT.into(),
-            border: iced::Border::default(),
-            placeholder: muted,
-            value: bright,
-            selection,
-        });
+        .style(ui::bare_editor_style(p, l));
     // The emoji button is itself an emoji, so it also shows whether this
     // platform renders them.
     let emoji_fill = if session.emoji_open { p.surface_alt() } else { iced::Color::TRANSPARENT };
     let toggle_radius = l.control_radius();
-    let emoji_toggle = button(text("🙂").size(17))
+    let emoji_toggle = button(ui::icon(ui::Icon::Smile, ui::ICON_MD, p.text()))
         .on_press(Message::ToggleEmoji)
         .padding(6)
         .style(move |_, _| button::Style {
@@ -6632,14 +6637,17 @@ fn composer<'a>(
                     .on_press(Message::CommandPick(c.id.clone()))
                     .width(Length::Fill)
                     .padding([4, 8])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         let (fill, edge) = (p.background(), p.border_ctrl());
-        outer = outer.push(container(list).padding(4).max_width(520).style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(6).color(edge).width(1),
-            ..container::Style::default()
+        outer = outer.push(container(list).padding(4).max_width(520).style({
+            let radius = l.control_radius();
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         }));
     }
     if !session.suggestions.is_empty() {
@@ -6650,14 +6658,17 @@ fn composer<'a>(
                     .on_press(Message::Suggested(s.insert.clone()))
                     .width(Length::Fill)
                     .padding([4, 8])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         let (fill, edge) = (p.background(), p.border_ctrl());
-        outer = outer.push(container(list).padding(4).max_width(420).style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(6).color(edge).width(1),
-            ..container::Style::default()
+        outer = outer.push(container(list).padding(4).max_width(420).style({
+            let radius = l.control_radius();
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         }));
     }
     if session.paste_tip && session.pending_attachment.is_none() {
@@ -6766,7 +6777,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
     let mut grid = column![].spacing(2);
     if let Some(picks) = &session.picks {
         grid = grid.push(
-            text_input("Search emoji and stickers", &session.pick_query)
+            text_input("Search emoji and stickers", &session.pick_query).style(ui::input_style(p, l))
                 .on_input(Message::PickQuery)
                 .size(13)
                 .padding([4, 8])
@@ -6777,7 +6788,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
             let url = integrations::chats::url(picks.network, aflos_integration::FetchForm::Original, &x.key);
             let face: Element<'a, Message> = match drawn_image(session, &url) {
                 Some(image) => image.width(side).height(side).content_fit(iced::ContentFit::Contain).opacity(if x.usable { 1.0_f32 } else { 0.35 }).into(),
-                None => container(ui::mono(&x.name, 9.0, p.text_muted())).width(side).height(side).into(),
+                None => container(ui::mono(&x.name, ui::T_XS, p.text_muted())).width(side).height(side).into(),
             };
             Element::from(iced::widget::tooltip(face, ui::mono(&x.name, 11.0, p.text()), iced::widget::tooltip::Position::Top))
         };
@@ -6795,7 +6806,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
                 section = Some(&x.section);
                 count = 0;
             }
-            line = line.push(button(picture(x, 24.0)).on_press_maybe(x.usable.then(|| Message::InsertText(format!("{} ", x.id)))).padding(4).style(flat_button_style(p)));
+            line = line.push(button(picture(x, 24.0)).on_press_maybe(x.usable.then(|| Message::InsertText(format!("{} ", x.id)))).padding(4).style(flat_button_style(p, l)));
             count += 1;
         }
         if count > 0 {
@@ -6805,7 +6816,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
             grid = grid.push(ui::mono("Stickers", 10.0, p.text_muted()));
             let mut line = row![].spacing(4);
             for x in stickers {
-                line = line.push(button(picture(x, 64.0)).on_press_maybe(x.usable.then(|| Message::SendSticker(x.id.clone()))).padding(2).style(flat_button_style(p)));
+                line = line.push(button(picture(x, 64.0)).on_press_maybe(x.usable.then(|| Message::SendSticker(x.id.clone()))).padding(2).style(flat_button_style(p, l)));
             }
             grid = grid.push(line.wrap());
         }
@@ -6817,9 +6828,9 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
         let mut line = row![].spacing(4);
         for path in &session.mesh_stickers {
             let face = iced::widget::image(iced::widget::image::Handle::from_path(path)).width(64).height(64).content_fit(iced::ContentFit::Contain);
-            line = line.push(button(face).on_press(Message::MeshSticker(path.clone())).padding(2).style(flat_button_style(p)));
+            line = line.push(button(face).on_press(Message::MeshSticker(path.clone())).padding(2).style(flat_button_style(p, l)));
         }
-        line = line.push(button(text("Add sticker…").size(12)).on_press(Message::MeshStickerAdd).padding([4, 10]).style(flat_button_style(p)));
+        line = line.push(button(text("Add sticker…").size(12)).on_press(Message::MeshStickerAdd).padding([4, 10]).style(flat_button_style(p, l)));
         grid = grid.push(line.wrap());
         grid = grid.push(ui::mono("Everyday", 10.0, p.text_muted()));
     }
@@ -6830,7 +6841,7 @@ fn emoji_picker<'a>(session: &'a Session, p: &'a theme::Palette, l: &theme::Layo
                 button(text(*emoji).size(20))
                     .on_press(Message::InsertEmoji(emoji))
                     .padding(4)
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         grid = grid.push(line);
@@ -6890,7 +6901,7 @@ fn share_picker<'a>(
 ) -> Element<'a, Message> {
     let head = row![
         ui::sans("Share your screen", 13.0, Weight::Semibold, p.text_bright()).width(Length::Fill),
-        button(text("Cancel").size(12)).on_press(cancel).padding([4, 10]).style(flat_button_style(p)),
+        button(text("Cancel").size(12)).on_press(cancel).padding([4, 10]).style(flat_button_style(p, l)),
     ]
     .align_y(iced::Alignment::Center);
     if choices.is_empty() {
@@ -6929,6 +6940,7 @@ fn video_tiles<'a>(
     video: impl Iterator<Item = &'a VideoTile>,
     big: bool,
     p: &'a theme::Palette,
+    l: &theme::Layout,
 ) -> Option<Element<'a, Message>> {
     let live: Vec<&VideoTile> = video.collect();
     if live.is_empty() {
@@ -6948,10 +6960,13 @@ fn video_tiles<'a>(
         if let Some(name) = &t.label {
             let tag = container(text(name.clone()).size(12).color(ink))
                 .padding([2, 6])
-                .style(move |_| container::Style {
-                    background: Some(shade.into()),
-                    border: iced::border::rounded(4),
-                    ..container::Style::default()
+                .style({
+                    let radius = l.chip_radius();
+                    move |_| container::Style {
+                        background: Some(shade.into()),
+                        border: iced::border::rounded(radius),
+                        ..container::Style::default()
+                    }
                 });
             layers = layers.push(
                 container(tag)
@@ -6962,9 +6977,12 @@ fn video_tiles<'a>(
         }
         container(layers)
             .clip(true)
-            .style(move |_| container::Style {
-                border: iced::border::rounded(8).color(edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    border: iced::border::rounded(radius).color(edge).width(1),
+                    ..container::Style::default()
+                }
             })
     };
     let mut tiles = row![].spacing(8).align_y(iced::Alignment::End);
@@ -6983,7 +7001,7 @@ fn video_tiles<'a>(
     let toggle = button(text(label).size(12).color(p.text()))
         .on_press(Message::VideoBig(!big))
         .padding([4, 10])
-        .style(flat_button_style(p));
+        .style(flat_button_style(p, l));
     let tiles = container(tiles).center_x(Length::Fill).height(fill_if(big));
     Some(
         column![container(toggle).align_right(Length::Fill), tiles]
@@ -6992,18 +7010,18 @@ fn video_tiles<'a>(
     )
 }
 
-fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette) -> Element<'a, Message> {
+fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mut controls = row![].spacing(8).align_y(iced::Alignment::Center);
     match call.state {
         CallUiState::IncomingRinging => {
             controls = controls
-                .push(button(text("Accept").size(13)).on_press(Message::AcceptCall).padding(8));
+                .push(ui::primary_button(text("Accept").size(13), None, palette, l).on_press(Message::AcceptCall).padding(8));
             controls = controls
-                .push(button(text("Decline").size(13)).on_press(Message::HangUp).padding(8));
+                .push(ui::danger_button(text("Decline").size(13), None, palette, l).on_press(Message::HangUp).padding(8));
         }
         _ => {
             controls = controls
-                .push(button(text("Hang up").size(13)).on_press(Message::HangUp).padding(8));
+                .push(ui::danger_button(text("Hang up").size(13), None, palette, l).on_press(Message::HangUp).padding(8));
         }
     }
 
@@ -7014,7 +7032,7 @@ fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette) -> Element<'a, Me
         row![
             ui::icon(ui::Icon::Phone, 17.0, palette.accent()),
             ui::mono_bold(Network::Matrix.tag(), 12.0, net_color(Network::Matrix, palette)),
-            text(title).size(15).color(palette.text_bright()).width(Length::Fill),
+            text(title).size(ui::T_LG).color(palette.text_bright()).width(Length::Fill),
             controls,
         ]
         .spacing(10)
@@ -7022,10 +7040,13 @@ fn call_bar<'a>(call: &'a CallUi, palette: &'a theme::Palette) -> Element<'a, Me
     )
     .padding(12)
     .width(Length::Fill)
-    .style(move |_theme| container::Style {
-        background: Some(surface.into()),
-        border: iced::border::rounded(8).color(border_color).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_theme| container::Style {
+            background: Some(surface.into()),
+            border: iced::border::rounded(radius).color(border_color).width(1),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -7067,21 +7088,19 @@ fn open_url(url: &str) -> std::io::Result<()> {
 /// A borderless button that just shows text in the palette's text color.
 fn flat_button_style(
     palette: &theme::Palette,
-) -> impl Fn(&IcedTheme, button::Status) -> button::Style {
-    let text_color = palette.text();
-    let surface_alt = palette.surface_alt();
-    move |_theme, status| {
-        let background = if matches!(status, button::Status::Hovered) {
-            Some(surface_alt.into())
-        } else {
-            None
-        };
-        button::Style {
-            background,
-            text_color,
-            border: iced::border::rounded(6),
-            ..button::Style::default()
-        }
+    layout: &theme::Layout,
+) -> impl Fn(&IcedTheme, button::Status) -> button::Style + use<> {
+    let (text_color, hover, pressed) = (palette.text(), palette.hover(), palette.pressed());
+    let radius = layout.control_radius();
+    move |_theme, status| button::Style {
+        background: match status {
+            button::Status::Hovered => Some(hover.into()),
+            button::Status::Pressed => Some(pressed.into()),
+            _ => None,
+        },
+        text_color: if status == button::Status::Disabled { theme::alpha(text_color, 0.5) } else { text_color },
+        border: iced::border::rounded(radius),
+        ..button::Style::default()
     }
 }
 
@@ -7090,7 +7109,7 @@ fn timeline_view<'a>(
     me: Option<&OwnedUserId>,
     density: theme::Density,
     x: &theme::Extras,
-    p: &'a theme::Palette,
+    p: &'a theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let tags = x.show_network_tags;
     let mut list = column![].spacing(if density == theme::Density::Cozy { 4 } else { 2 });
@@ -7152,12 +7171,12 @@ fn timeline_view<'a>(
                 &time_label,
                 density,
                 x,
-                p,
+                (p, l),
             ));
             previous_sender = Some(&message.sender);
             continue;
         }
-        let content = message_content(message, session, irc, x.plain_text_mode, true, p);
+        let content = message_content(message, session, irc, x.plain_text_mode, true, p, l);
         let name_color = if is_me { p.accent() } else { p.text_bright() };
         list = list.push(match density {
             theme::Density::Cozy => {
@@ -7177,7 +7196,7 @@ fn timeline_view<'a>(
                         .spacing(8)
                         .align_y(iced::Alignment::Center);
                     if tags {
-                        header = header.push(ui::tag(tag, net, p));
+                        header = header.push(ui::tag(tag, net, p, l));
                     }
                     Element::from(
                         row![
@@ -7236,7 +7255,7 @@ fn bubble_row<'a>(
     time: &str,
     density: theme::Density,
     x: &theme::Extras,
-    p: &'a theme::Palette,
+    (p, l): (&'a theme::Palette, &theme::Layout),
 ) -> Element<'a, Message> {
     let net = net_color(message.sender_network, p);
     let me = session.my_profile.as_ref().map(|me| &me.user_id);
@@ -7277,15 +7296,19 @@ fn bubble_row<'a>(
             x.plain_text_mode,
             false,
             p,
+            l,
         ))
         .push(bubble_footer(message, session, time, p));
     let bubble = container(inner)
         .padding([6, 10])
-        .max_width(560)
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(12),
-            ..container::Style::default()
+        .max_width(theme::BUBBLE_MAX)
+        .style({
+            let radius = l.control_radius();
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius),
+                ..container::Style::default()
+            }
         });
     let gap = iced::Padding {
         top: if first { 8.0 } else { 0.0 },
@@ -7294,7 +7317,7 @@ fn bubble_row<'a>(
     // The hover bar floats in the free space beside the bubble (left of
     // ours, right of theirs), level with its top, so it covers none of it.
     let id = hover_id(message);
-    let bar = id.as_deref().and_then(|id| hover_bar(message, id, session, p));
+    let bar = id.as_deref().and_then(|id| hover_bar(message, id, session, p, l));
     let hover = |line: Element<'a, Message>| -> Element<'a, Message> {
         let Some(id) = id.clone() else { return line };
         let mut layers = stack![line];
@@ -7331,7 +7354,7 @@ fn bubble_row<'a>(
 }
 
 /// A message's buttons, links and menus, row by row.
-fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: &'a theme::Palette) -> Element<'a, Message> {
+fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mut col = column![].spacing(6);
     for r in rows {
         let mut line = row![].spacing(6);
@@ -7372,7 +7395,10 @@ fn controls_view<'a>(rows: &'a [Vec<aflos_core::Control>], id: Option<&str>, p: 
                 button(text(label).size(13).color(fg))
                     .on_press_maybe(press)
                     .padding([5, 12])
-                    .style(move |_, _| button::Style { background: Some(fill.into()), border: iced::border::rounded(4), ..button::Style::default() }),
+                    .style({
+                        let radius = l.chip_radius();
+                        move |_, _| button::Style { background: Some(fill.into()), border: iced::border::rounded(radius), ..button::Style::default() }
+                    }),
             );
         }
         col = col.push(line.wrap());
@@ -7405,7 +7431,7 @@ fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) 
                     .text_size(13),
                 )
             }
-            _ => text_input(&field.placeholder, value).on_input(move |v| Message::FormValue(i, v)).on_submit(Message::FormSubmit).size(13).padding([6, 8]).into(),
+            _ => text_input(&field.placeholder, value).style(ui::input_style(p, l)).on_input(move |v| Message::FormValue(i, v)).on_submit(Message::FormSubmit).size(13).padding([6, 8]).into(),
         });
     }
     let ready = form.fields.iter().zip(&form.values).all(|(f, v)| !f.required || !v.trim().is_empty());
@@ -7422,10 +7448,10 @@ fn form_view<'a>(form: &'a FormState, p: &'a theme::Palette, l: &theme::Layout) 
 
 /// A poll: each answer a button with its share of the votes, ours ticked;
 /// a click picks it (or, picked, takes it back).
-fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme::Palette) -> Element<'a, Message> {
+fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let total: u64 = poll.answers.iter().map(|a| a.2).sum();
     let mine: Vec<&String> = poll.answers.iter().filter(|a| a.3).map(|a| &a.0).collect();
-    let mut col = column![ui::sans(&poll.question, 15.0, Weight::Semibold, p.text_bright())].spacing(6);
+    let mut col = column![ui::sans(&poll.question, ui::T_LG, Weight::Semibold, p.text_bright())].spacing(6);
     for (i, (answer, label, votes, ours)) in poll.answers.iter().enumerate() {
         let share = if total == 0 { 0.0 } else { *votes as f32 / total as f32 };
         let picked: Vec<String> = match (*ours, poll.multi) {
@@ -7453,7 +7479,7 @@ fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme:
             let names = who.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
             line = line.push(ui::mono(if more > 0 { format!("{names} +{more}") } else { names }, 10.0, p.text_muted()));
         }
-        col = col.push(button(line).on_press_maybe(press).width(Length::Fill).padding([6, 8]).style(flat_button_style(p)));
+        col = col.push(button(line).on_press_maybe(press).width(Length::Fill).padding([6, 8]).style(flat_button_style(p, l)));
     }
     let end = match (poll.closed, poll.ends_ms) {
         (true, _) => "Voting has ended".to_string(),
@@ -7466,12 +7492,15 @@ fn poll_view<'a>(poll: &'a aflos_core::PollInfo, id: Option<&str>, p: &'a theme:
     container(col)
         .padding([10, 12])
         .max_width(460)
-        .style(move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(6), ..container::Style::default() })
+        .style({
+            let radius = l.control_radius();
+            move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(radius), ..container::Style::default() }
+        })
         .into()
 }
 
 /// A link preview or rich card: a box with a coloured edge, its title a link.
-fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Color, p: &'a theme::Palette) -> Element<'a, Message> {
+fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Color, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mut col = column![].spacing(4);
     if !card.above.is_empty() {
         col = col.push(ui::mono(&card.above, 11.0, p.text_muted()));
@@ -7484,10 +7513,10 @@ fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Co
         });
     }
     if !card.text.is_empty() {
-        col = col.push(prose(&card.text, all_mono, color, p));
+        col = col.push(prose(&card.text, all_mono, color, p, l));
     }
     for (name, value) in &card.fields {
-        col = col.push(column![ui::sans(name, 12.0, Weight::Semibold, p.text_bright()), prose(value, all_mono, color, p)].spacing(2));
+        col = col.push(column![ui::sans(name, 12.0, Weight::Semibold, p.text_bright()), prose(value, all_mono, color, p, l)].spacing(2));
     }
     if !card.footer.is_empty() {
         col = col.push(ui::mono(&card.footer, 10.0, p.text_muted()));
@@ -7501,7 +7530,10 @@ fn card_view<'a>(card: &'a aflos_core::CardInfo, all_mono: bool, color: iced::Co
         ]
         .height(Length::Shrink),
     )
-    .style(move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(4), ..container::Style::default() })
+    .style({
+        let radius = l.chip_radius();
+        move |_| container::Style { background: Some(surface.into()), border: iced::border::rounded(radius), ..container::Style::default() }
+    })
     .into()
 }
 
@@ -7514,9 +7546,9 @@ fn message_content<'a>(
     all_mono: bool,
     plain: bool,
     fill: bool,
-    p: &'a theme::Palette,
+    p: &'a theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
-    let body_color = theme::mix(p.text(), p.text_bright(), 0.4);
+    let body_color = p.body();
     let mut col = column![]
         .spacing(6)
         .width(if fill { Length::Fill } else { Length::Shrink });
@@ -7525,7 +7557,7 @@ fn message_content<'a>(
         col = col.push(ui::mono("↪ Forwarded", 11.0, p.text_muted()));
     }
     if let Some(quote) = &message.reply_to {
-        col = col.push(quote_block(quote, p));
+        col = col.push(quote_block(quote, p, l));
     }
 
     match &message.kind {
@@ -7534,23 +7566,23 @@ fn message_content<'a>(
             col = col.push(ui::mono(format!("🖼 {}{size}", message.body), 12.0, p.text_muted()));
         }
         MessageKind::Image(info) => {
-            col = col.push(image_figure(&message.body, info, session, p));
+            col = col.push(image_figure(&message.body, info, session, p, l));
         }
         MessageKind::File(info) if let Some(poster) = &info.thumbnail => {
-            col = col.push(video_figure(info, poster, session, p));
+            col = col.push(video_figure(info, poster, session, p, l));
         }
         MessageKind::File(info) if info.kind == "Voice note" => {
-            col = col.push(voice_player(info, session, p));
+            col = col.push(voice_player(info, session, p, l));
         }
         MessageKind::File(info) => {
-            col = col.push(file_figure(info, p));
+            col = col.push(file_figure(info, p, l));
         }
         MessageKind::Undecryptable => {
             col = col.push(text(&message.body).size(13).color(p.warning()));
         }
-        MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p)),
-        MessageKind::Poll(poll) => col = col.push(poll_view(poll, message.web_id.as_deref(), p)),
-        MessageKind::Controls(rows) => col = col.push(controls_view(rows, message.web_id.as_deref(), p)),
+        MessageKind::Card(card) => col = col.push(card_view(card, all_mono, body_color, p, l)),
+        MessageKind::Poll(poll) => col = col.push(poll_view(poll, message.web_id.as_deref(), p, l)),
+        MessageKind::Controls(rows) => col = col.push(controls_view(rows, message.web_id.as_deref(), p, l)),
         MessageKind::Emote => {
             col = col.push(
                 text(format!("* {} {}", message.sender_name, message.body))
@@ -7561,11 +7593,11 @@ fn message_content<'a>(
         _ => {
             for (is_code, part) in split_fences(&message.body) {
                 col = col.push(if is_code {
-                    code_block(part, p)
+                    code_block(part, p, l)
                 } else if !message.inline.is_empty() {
                     emoji_prose(part, &message.inline, session, all_mono, body_color, p)
                 } else {
-                    prose(part, all_mono, body_color, p)
+                    prose(part, all_mono, body_color, p, l)
                 });
             }
         }
@@ -7601,10 +7633,13 @@ fn message_content<'a>(
                 button(ui::mono(format!("{} {}", reaction.key, reaction.count), 11.0, fg))
                     .on_press_maybe(press)
                     .padding([3, 8])
-                    .style(move |_, _| button::Style {
-                        background: Some(fill.into()),
-                        border: iced::border::rounded(12).color(edge).width(1),
-                        ..button::Style::default()
+                    .style({
+                        let radius = l.control_radius();
+                        move |_, _| button::Style {
+                            background: Some(fill.into()),
+                            border: iced::border::rounded(radius).color(edge).width(1),
+                            ..button::Style::default()
+                        }
                     }),
             );
         }
@@ -7618,7 +7653,7 @@ fn message_content<'a>(
     };
     let picking = session.reacting.as_deref() == Some(id);
     if picking && last_part(session, message) {
-        col = col.push(quick_reactions(message, id, p));
+        col = col.push(quick_reactions(message, id, p, l));
     }
     if !fill {
         // A bubble's hover bar sits beside the bubble, not over it
@@ -7626,7 +7661,7 @@ fn message_content<'a>(
         return col.into();
     }
     let mut layers = stack![col];
-    if let Some(bar) = hover_bar(message, id, session, p) {
+    if let Some(bar) = hover_bar(message, id, session, p, l) {
         layers = layers.push(
             container(bar)
                 .width(Length::Fill)
@@ -7677,7 +7712,7 @@ fn hover_id(message: &TimelineMessage) -> Option<String> {
 }
 
 /// The hover bar for `id`, when it's hovered or its reaction picker is open.
-fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a theme::Palette) -> Option<Element<'a, Message>> {
+fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a theme::Palette, l: &theme::Layout) -> Option<Element<'a, Message>> {
     let picking = session.reacting.as_deref() == Some(id);
     if !picking && session.hovered.as_deref() != Some(id) || !last_part(session, message) {
         return None;
@@ -7693,7 +7728,7 @@ fn hover_bar<'a>(message: &TimelineMessage, id: &str, session: &Session, p: &'a 
         .int_actions
         .get(&message.sender_network)
         .map(Vec::as_slice);
-    Some(message_actions(message, id, ours, channel, (pin, thread), actions, p))
+    Some(message_actions(message, id, ours, channel, (pin, thread), actions, (p, l)))
 }
 
 /// A bubble's last line: the time, then its mark beside it. WhatsApp's ticks
@@ -7707,8 +7742,9 @@ fn bubble_footer<'a>(message: &TimelineMessage, session: &Session, time: &str, p
         match mark.split_once(' ') {
             Some((ticks, word)) if ticks.starts_with('✓') => {
                 let color = if word == "read" { p.accent() } else { p.text_muted() };
+                let ticks = if ticks.chars().count() > 1 { ui::Icon::CheckCheck } else { ui::Icon::Check };
                 line = line.push(iced::widget::tooltip(
-                    ui::mono(ticks.to_string(), 10.0, color),
+                    ui::icon(ticks, ui::T_MD, color),
                     container(text(word.to_string()).size(12)).padding([4, 8]),
                     iced::widget::tooltip::Position::Top,
                 ));
@@ -7722,7 +7758,7 @@ fn bubble_footer<'a>(message: &TimelineMessage, session: &Session, time: &str, p
 }
 
 /// The quoted message above a reply: its author and a line of its text.
-fn quote_block<'a>(quote: &'a aflos_core::Quote, p: &theme::Palette) -> Element<'a, Message> {
+fn quote_block<'a>(quote: &'a aflos_core::Quote, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let (fill, edge) = (p.panel_dim(), theme::mix(p.accent(), p.border(), 0.5));
     let line = quote.text.lines().next().unwrap_or_default();
     container(
@@ -7734,10 +7770,13 @@ fn quote_block<'a>(quote: &'a aflos_core::Quote, p: &theme::Palette) -> Element<
     )
     .padding([4, 10])
     .max_width(520)
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(6).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.control_radius();
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -7762,11 +7801,11 @@ fn message_actions<'a>(
     channel: bool,
     (pin, thread): (Option<bool>, bool),
     actions: Option<&[aflos_integration::Action]>,
-    p: &'a theme::Palette,
+    (p, l): (&'a theme::Palette, &theme::Layout),
 ) -> Element<'a, Message> {
-    let action = |glyph: &'static str, tip: &'static str, press: Message| {
+    let action = |glyph: ui::Icon, tip: &'static str, press: Message| {
         iced::widget::tooltip(
-            button(text(glyph).size(15)).on_press(press).padding([2, 7]).style(flat_button_style(p)),
+            button(ui::icon(glyph, ui::ICON_SM, p.text())).on_press(press).padding([4, 7]).style(flat_button_style(p, l)),
             container(text(tip).size(12)).padding([4, 8]),
             iced::widget::tooltip::Position::Top,
         )
@@ -7775,64 +7814,64 @@ fn message_actions<'a>(
     let mut bar = row![].spacing(2);
     // An image's or file's body is just its filename.
     if !message.body.is_empty() && !matches!(message.kind, MessageKind::Image(_) | MessageKind::File(_)) {
-        bar = bar.push(action("⧉", "Copy", Message::CopyText(message.body.clone())));
+        bar = bar.push(action(ui::Icon::Copy, "Copy", Message::CopyText(message.body.clone())));
     }
     if message.sender_network == Network::Mesh {
         bar = bar
-            .push(action("🙂", "React", Message::ToggleReactPicker(id.to_string())))
-            .push(action("↩", "Reply", Message::ReplyTo(id.to_string(), quote_of(message))));
+            .push(action(ui::Icon::Smile, "React", Message::ToggleReactPicker(id.to_string())))
+            .push(action(ui::Icon::Reply, "Reply", Message::ReplyTo(id.to_string(), quote_of(message))));
         // Pin or unpin: anyone in a chat, the owner or an admin in a Space.
         match pin {
-            Some(true) => bar = bar.push(action("📌", "Unpin", Message::Pin(id.to_string(), false))),
-            Some(false) => bar = bar.push(action("📌", "Pin", Message::Pin(id.to_string(), true))),
+            Some(true) => bar = bar.push(action(ui::Icon::Pin, "Unpin", Message::Pin(id.to_string(), false))),
+            Some(false) => bar = bar.push(action(ui::Icon::Pin, "Pin", Message::Pin(id.to_string(), true))),
             None => {}
         }
         if thread {
-            bar = bar.push(action("🧵", "Thread", Message::MeshThread(id.to_string(), message.body.clone())));
+            bar = bar.push(action(ui::Icon::Thread, "Thread", Message::MeshThread(id.to_string(), message.body.clone())));
         }
     }
     if let Some(can) = actions {
         use aflos_integration::Action as A;
         if can.contains(&A::React) {
             bar = bar.push(action(
-                "🙂",
+                ui::Icon::Smile,
                 "React",
                 Message::ToggleReactPicker(id.to_string()),
             ));
         }
         if can.contains(&A::Reply) {
             bar = bar.push(action(
-                "↩",
+                ui::Icon::Reply,
                 "Reply",
                 Message::ReplyTo(id.to_string(), quote_of(message)),
             ));
         }
         if can.contains(&A::Forward) {
             bar = bar.push(action(
-                "↪",
+                ui::Icon::Forward,
                 "Forward",
                 Message::ForwardStart(id.to_string()),
             ));
         }
         if can.contains(&A::Pins) {
-            bar = bar.push(action("📌", "Pin", Message::Pin(id.to_string(), true)));
+            bar = bar.push(action(ui::Icon::Pin, "Pin", Message::Pin(id.to_string(), true)));
         }
         if mine && can.contains(&A::Edit) && matches!(message.kind, MessageKind::Text) {
             bar = bar.push(action(
-                "✎",
+                ui::Icon::Pencil,
                 "Edit",
                 Message::MeshEdit(id.to_string(), message.body.clone()),
             ));
         }
         if mine && can.contains(&A::DeleteForEveryone) {
             bar = bar.push(action(
-                "🗑",
+                ui::Icon::Trash,
                 "Delete for everyone",
                 Message::MeshDelete(id.to_string(), true),
             ));
         } else if can.contains(&A::Delete) {
             bar = bar.push(action(
-                "🗑",
+                ui::Icon::Trash,
                 "Delete here",
                 Message::MeshDelete(id.to_string(), false),
             ));
@@ -7840,20 +7879,23 @@ fn message_actions<'a>(
     }
     if message.sender_network == Network::Mesh {
         if editable {
-            bar = bar.push(action("✎", "Edit", Message::MeshEdit(id.to_string(), message.body.clone())));
+            bar = bar.push(action(ui::Icon::Pencil, "Edit", Message::MeshEdit(id.to_string(), message.body.clone())));
         }
         // A channel has no "here": a line goes for everyone, ours or as an admin.
         let (tip, everyone) = if mine { ("Delete for everyone", true) } else { ("Delete here", false) };
         if mine || !channel {
-            bar = bar.push(action("🗑", tip, Message::MeshDelete(id.to_string(), everyone)));
+            bar = bar.push(action(ui::Icon::Trash, tip, Message::MeshDelete(id.to_string(), everyone)));
         }
     }
     container(bar)
     .padding(2)
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -7861,7 +7903,7 @@ fn message_actions<'a>(
 /// WhatsApp's quick reactions; picking the one you already used takes it back.
 const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
-fn quick_reactions<'a>(message: &TimelineMessage, id: &str, p: &'a theme::Palette) -> Element<'a, Message> {
+fn quick_reactions<'a>(message: &TimelineMessage, id: &str, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     // WhatsApp reports ❤ without the emoji variation selector; compare without it.
     let bare = |e: &str| e.trim_end_matches('\u{fe0f}').to_string();
     let mine = message.reactions.iter().find(|r| r.by_me).map(|r| bare(&r.key));
@@ -7869,10 +7911,10 @@ fn quick_reactions<'a>(message: &TimelineMessage, id: &str, p: &'a theme::Palett
     for emoji in QUICK_REACTIONS {
         let again = mine.as_deref() == Some(bare(emoji).as_str());
         strip = strip.push(
-            button(text(emoji).size(18))
+            button(text(emoji).size(ui::T_XL))
                 .on_press(Message::React { id: id.to_string(), emoji: if again { String::new() } else { emoji.to_string() } })
                 .padding([2, 6])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         );
     }
     strip.into()
@@ -7932,7 +7974,7 @@ fn link_segments(s: &str) -> Vec<(bool, &str)> {
 }
 
 /// Prose with `inline code` spans and clickable links.
-fn prose<'a>(body: &'a str, all_mono: bool, color: iced::Color, p: &theme::Palette) -> Element<'a, Message> {
+fn prose<'a>(body: &'a str, all_mono: bool, color: iced::Color, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let font = if all_mono { *ui::MONO } else { *ui::SANS };
     let size = if all_mono { 12.0 } else { 14.0 };
     let has_link = body.contains("http://") || body.contains("https://");
@@ -7949,7 +7991,7 @@ fn prose<'a>(body: &'a str, all_mono: bool, color: iced::Color, p: &theme::Palet
                     .size(12)
                     .color(code_fg)
                     .background(code_fill)
-                    .border(iced::border::rounded(4))
+                    .border(iced::border::rounded(l.chip_radius()))
                     .padding([1, 5]),
             );
         } else {
@@ -8012,15 +8054,18 @@ fn emoji_prose<'a>(
     out.wrap().into()
 }
 
-fn code_block<'a>(code: &'a str, p: &theme::Palette) -> Element<'a, Message> {
+fn code_block<'a>(code: &'a str, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let (fill, edge) = (p.background(), p.border());
     container(ui::mono(code, 12.0, p.text()))
         .padding([12, 14])
         .max_width(520)
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -8030,7 +8075,7 @@ fn image_figure<'a>(
     name: &'a str,
     info: &'a aflos_core::ImageInfo,
     session: &'a Session,
-    p: &theme::Palette,
+    p: &theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     const MAX_W: f32 = 440.0;
     const MAX_H: f32 = 320.0;
@@ -8080,9 +8125,12 @@ fn image_figure<'a>(
     let edge = p.border_ctrl();
     container(column![picture, caption])
         .clip(true)
-        .style(move |_| container::Style {
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -8093,7 +8141,7 @@ fn video_figure<'a>(
     info: &'a aflos_core::FileInfo,
     poster: &'a aflos_core::ImageInfo,
     session: &'a Session,
-    p: &'a theme::Palette,
+    p: &'a theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     const MAX: f32 = 320.0;
     let (w, h) = match (poster.width, poster.height) {
@@ -8130,10 +8178,13 @@ fn video_figure<'a>(
     mouse_area(
         container(column![stack![picture, container(badge).width(w).height(h).center_x(w).center_y(h)], caption])
             .clip(true)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: iced::border::rounded(8).color(edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::border::rounded(radius).color(edge).width(1),
+                    ..container::Style::default()
+                }
             }),
     )
     .on_press(Message::OpenMedia(url))
@@ -8143,7 +8194,7 @@ fn video_figure<'a>(
 
 /// A voice note played inside Aflos: ▶/⏸, a text waveform (click a bar to
 /// jump there) and the time.
-fn voice_player<'a>(info: &'a aflos_core::FileInfo, session: &'a Session, p: &'a theme::Palette) -> Element<'a, Message> {
+fn voice_player<'a>(info: &'a aflos_core::FileInfo, session: &'a Session, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     const BARS: usize = 32;
     const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     let rate = aflos_core::SAMPLE_RATE as usize;
@@ -8179,22 +8230,25 @@ fn voice_player<'a>(info: &'a aflos_core::FileInfo, session: &'a Session, p: &'a
             button(ui::mono(glyph, 14.0, p.accent()))
                 .on_press(Message::VoiceToggle(key.clone()))
                 .padding([2, 8])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             bars,
             ui::mono(format!("{} / {}", clock(position), clock(total)), 11.0, p.text_muted()),
             button(ui::mono(format!("{}×", session.voice_speed), 11.0, p.text()))
                 .on_press(Message::VoiceSpeed)
                 .padding([2, 6])
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center),
     )
     .padding([6, 10])
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -8228,7 +8282,7 @@ fn safe_filename(name: &str) -> String {
 
 /// A video / voice note / document as a clickable card; opening it downloads
 /// the file through the hidden client and hands it to the OS player/viewer.
-fn file_figure<'a>(info: &'a aflos_core::FileInfo, p: &theme::Palette) -> Element<'a, Message> {
+fn file_figure<'a>(info: &'a aflos_core::FileInfo, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let url = info.media.web_url().unwrap_or_default().to_string();
     let size = info.size.map(|s| format!(" · {}", human_size(s))).unwrap_or_default();
     let (surface, edge) = (p.surface_alt(), p.border_ctrl());
@@ -8245,10 +8299,13 @@ fn file_figure<'a>(info: &'a aflos_core::FileInfo, p: &theme::Palette) -> Elemen
     button(label)
         .on_press(Message::OpenMedia(url))
         .padding([8, 12])
-        .style(move |_, status| button::Style {
-            background: Some(if matches!(status, button::Status::Hovered) { edge } else { surface }.into()),
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..button::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_, status| button::Style {
+                background: Some(if matches!(status, button::Status::Hovered) { edge } else { surface }.into()),
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..button::Style::default()
+            }
         })
         .into()
 }
@@ -8289,7 +8346,7 @@ fn day_label(day: chrono::NaiveDate) -> String {
 
 fn verification_banner<'a>(
     prompt: &'a VerificationPrompt,
-    palette: &'a theme::Palette,
+    palette: &'a theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let content: Element<'_, Message> = match &prompt.stage {
         VerifyStage::Requested => column![
@@ -8297,10 +8354,10 @@ fn verification_banner<'a>(
                 .size(14)
                 .color(palette.text()),
             row![
-                button(text("Accept").size(13))
+                ui::primary_button(text("Accept").size(13), None, palette, l)
                     .on_press(Message::AcceptVerification)
                     .padding(8),
-                button(text("Decline").size(13))
+                ui::danger_button(text("Decline").size(13), None, palette, l)
                     .on_press(Message::CancelVerification)
                     .padding(8),
             ]
@@ -8312,7 +8369,7 @@ fn verification_banner<'a>(
             text("Verification accepted — waiting for the other device...")
                 .size(14)
                 .color(palette.text()),
-            button(text("Cancel").size(13))
+            button(text("Cancel").size(13)).style(flat_button_style(palette, l))
                 .on_press(Message::CancelVerification)
                 .padding(8),
         ]
@@ -8337,10 +8394,10 @@ fn verification_banner<'a>(
                     .color(palette.text()),
                 emoji_row,
                 row![
-                    button(text("They match").size(13))
+                    ui::primary_button(text("They match").size(13), None, palette, l)
                         .on_press(Message::ConfirmVerification)
                         .padding(8),
-                    button(text("They don't match").size(13))
+                    ui::danger_button(text("They don't match").size(13), None, palette, l)
                         .on_press(Message::CancelVerification)
                         .padding(8),
                 ]
@@ -8360,10 +8417,13 @@ fn verification_banner<'a>(
     container(content)
         .padding(12)
         .width(Length::Fill)
-        .style(move |_theme| container::Style {
-            background: Some(surface.into()),
-            border: iced::border::rounded(8).color(border_color).width(1),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_theme| container::Style {
+                background: Some(surface.into()),
+                border: iced::border::rounded(radius).color(border_color).width(1),
+                ..container::Style::default()
+            }
         })
         .into()
 }
@@ -8422,13 +8482,13 @@ fn audio_view<'a>(session: &'a Session, palette: &'a theme::Palette) -> Element<
 /// The settings layout: nav │ page │ (on the Rice page) preview + export.
 fn settings_shell<'a>(session: &'a Session, state: &'a App, width: f32) -> Element<'a, Message> {
     let (p, l, x) = (&state.palette, &state.layout, &state.extras);
-    let wide = width > 1100.0;
+    let wide = width > theme::WIDE;
     let mut panes = row![
         tile(
             session,
             Pane::Channels,
             settings_nav(session, state, p, l),
-            220.0,
+            theme::SETTINGS_NAV_W,
             p,
             l,
             x
@@ -8451,13 +8511,13 @@ fn settings_shell<'a>(session: &'a Session, state: &'a App, width: f32) -> Eleme
     if session.settings_page == SettingsPage::Rice && wide {
         panes = panes.push(
             column![
-                ui::pane(rice_preview(p), false, p, l, x.translucent_panes).width(Length::Fill),
+                ui::pane(rice_preview(p, l), false, p, l, x.translucent_panes).width(Length::Fill),
                 ui::pane(rice_export(state), false, p, l, x.translucent_panes)
                     .width(Length::Fill)
                     .height(Length::Fill),
             ]
             .spacing(l.gaps_out)
-            .width(300),
+            .width(theme::PREVIEW_W),
         );
     }
     panes.into()
@@ -8569,13 +8629,13 @@ fn settings_nav<'a>(
         button(
             row![
                 ui::mono("← back", 12.0, p.text_muted()).width(Length::Fill),
-                ui::outline_chip(ui::mono("Esc", 11.0, p.text_muted()), p),
+                ui::outline_chip(ui::mono("Esc", 11.0, p.text_muted()), p, l),
             ]
             .align_y(iced::Alignment::Center),
         )
         .on_press(Message::ToggleSettings)
         .padding([6, 8])
-        .style(flat_button_style(p)),
+        .style(flat_button_style(p, l)),
         ui::section("user", p),
         item("Accounts", SettingsPage::Accounts),
         item("Integrations", SettingsPage::Integrations),
@@ -8583,7 +8643,7 @@ fn settings_nav<'a>(
             .on_press(Message::OpenAddFriend)
             .width(Length::Fill)
             .padding([7, 10])
-            .style(flat_button_style(p)),
+            .style(flat_button_style(p, l)),
         item("Privacy & E2EE", SettingsPage::Privacy),
         ui::section("app", p),
         item("Rice", SettingsPage::Rice),
@@ -8600,6 +8660,7 @@ fn settings_nav<'a>(
 }
 
 fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let page: Element<'a, Message> = match session.settings_page {
         SettingsPage::Rice => rice_page(state),
@@ -8607,40 +8668,30 @@ fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Elemen
         SettingsPage::Integrations => integrations::page::page(state),
         SettingsPage::Privacy => column![
             page_header("Privacy & E2EE", "Your message keys, backed up so they follow you.", p),
-            column![
-                button(text(format!("{} Hide my IP", if state.mesh.hide_ip { "☑" } else { "☐" })).size(13))
-                    .on_press(Message::MeshHideIp(!state.mesh.hide_ip))
-                    .padding([4, 0])
-                    .style(flat_button_style(p)),
-                text(
-                    "Everyone reaches you through a relay, friends too. Calls get slower (about a third of a second more delay in South Africa). \
-                     Off, only friends get a direct connection; nobody else can learn your IP address."
-                )
-                .size(13)
-                .color(p.text_muted()),
-            ]
-            .spacing(4),
-            column![
-                button(text(format!("{} Link previews", if state.mesh.link_previews { "☑" } else { "☐" })).size(13))
-                    .on_press(Message::MeshLinkPreviews(!state.mesh.link_previews))
-                    .padding([4, 0])
-                    .style(flat_button_style(p)),
-                text(
-                    "When you send a link in an Aflos chat, your device fetches a preview of it and sends it with the message, encrypted. \
-                     The site sees your IP address and that someone opened the link, as when you open it yourself. \
-                     People you send it to never contact the site. Off, nothing is fetched."
-                )
-                .size(13)
-                .color(p.text_muted()),
-            ]
-            .spacing(4),
-            backup_view(&session.backup, p),
+            ui::switch_row(
+                "Hide my IP",
+                "Everyone reaches you through a relay, friends too. Calls get slower (about a third of a second more delay in South Africa). \
+                 Off, only friends get a direct connection; nobody else can learn your IP address.",
+                state.mesh.hide_ip,
+                Some(Message::MeshHideIp(!state.mesh.hide_ip)),
+                p,
+            ),
+            ui::switch_row(
+                "Link previews",
+                "When you send a link in an Aflos chat, your device fetches a preview of it and sends it with the message, encrypted. \
+                 The site sees your IP address and that someone opened the link, as when you open it yourself. \
+                 People you send it to never contact the site. Off, nothing is fetched.",
+                state.mesh.link_previews,
+                Some(Message::MeshLinkPreviews(!state.mesh.link_previews)),
+                p,
+            ),
+            backup_view(&session.backup, p, l),
         ]
         .spacing(20)
         .into(),
-        SettingsPage::Voice => voice_page(session, &state.mesh, p),
-        SettingsPage::Sounds => sounds_page(&state.sounds, state.mesh.profile.autoplay, p),
-        SettingsPage::Keybinds => keybinds_page(p),
+        SettingsPage::Voice => voice_page(session, &state.mesh, p, l),
+        SettingsPage::Sounds => sounds_page(&state.sounds, state.mesh.profile.autoplay, p, l),
+        SettingsPage::Keybinds => keybinds_page(p, l),
     };
     scrollable(container(page).padding([24, 28]).width(Length::Fill))
         .height(Length::Fill)
@@ -8649,7 +8700,7 @@ fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Elemen
 
 fn page_header<'a>(title: &'a str, sub: &'a str, p: &theme::Palette) -> Element<'a, Message> {
     column![
-        ui::sans(title, 22.0, Weight::Semibold, p.text_bright()),
+        ui::sans(title, ui::T_2XL, Weight::Semibold, p.text_bright()),
         text(sub).size(14).color(p.text_muted()),
     ]
     .spacing(4)
@@ -8690,6 +8741,7 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
             choice == theme::RICE,
             Message::ThemeChosen(theme::RICE.to_string()),
             p,
+            l,
         ),
         source_card(
             "Built-in preset",
@@ -8698,6 +8750,7 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
             is_preset,
             Message::ThemeChosen(if is_preset { choice.to_string() } else { first_preset }),
             p,
+            l,
         ),
         source_card(
             "Custom theme.toml",
@@ -8706,16 +8759,14 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
             choice == theme::CUSTOM,
             Message::ThemeChosen(theme::CUSTOM.to_string()),
             p,
+            l,
         ),
     ]
     .spacing(8);
     let mut source_section = column![heading("theme source", p), sources].spacing(8);
     if is_preset {
-        let mut chips = row![].spacing(6);
-        for (name, _) in theme::presets() {
-            chips = chips.push(segment(name, choice == name, Message::ThemeChosen(name.to_string()), p, l));
-        }
-        source_section = source_section.push(chips);
+        let chips = theme::presets().into_iter().map(|(name, _)| (name, choice == name, Message::ThemeChosen(name.to_string())));
+        source_section = source_section.push(ui::segmented(chips, p, l));
     }
 
     // Base tokens use the rice's names when following it.
@@ -8767,9 +8818,12 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
             },
             p,
         ),
-        container(table).style(move |_| container::Style {
-            border: iced::border::rounded(8).color(edge).width(1),
-            ..container::Style::default()
+        container(table).style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                border: iced::border::rounded(radius).color(edge).width(1),
+                ..container::Style::default()
+            }
         }),
         text(if editable {
             "Click a color to change it; theme.toml is saved as you go. Derived colors follow the base ones until you set them."
@@ -8782,23 +8836,13 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
     .spacing(8);
 
     let knobs = row![
-        knob("gaps_in", l.gaps_in, 24.0, p),
-        knob("gaps_out", l.gaps_out, 24.0, p),
-        knob("border_size", l.border_size, 8.0, p),
-        knob("rounding", l.rounding, 20.0, p),
+        knob("gaps_in", l.gaps_in, 24.0, p, l),
+        knob("gaps_out", l.gaps_out, 24.0, p, l),
+        knob("border_size", l.border_size, 8.0, p, l),
+        knob("rounding", l.rounding, 20.0, p, l),
     ]
     .spacing(8);
-    let mut densities = row![].spacing(2);
-    for density in theme::Density::ALL {
-        densities = densities.push(segment(
-            density.label(),
-            state.density == density,
-            Message::DensityChosen(density),
-            p,
-            l,
-        ));
-    }
-    let (fill, ctrl) = (p.background(), p.border_ctrl());
+    let densities = theme::Density::ALL.into_iter().map(|d| (d.label(), state.density == d, Message::DensityChosen(d)));
     let layout = column![
         heading(
             if state.layout_from_hyprland {
@@ -8809,17 +8853,7 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
             p,
         ),
         knobs,
-        row![
-            ui::sans("Message density", 14.0, Weight::Normal, p.text_bright()),
-            container(densities).padding(3).style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: iced::border::rounded(8).color(ctrl).width(1),
-                ..container::Style::default()
-            }),
-            ui::mono(state.density.hint(), 12.0, p.text_muted()),
-        ]
-        .spacing(16)
-        .align_y(iced::Alignment::Center),
+        ui::setting_line("Message density", state.density.hint(), ui::segmented(densities, p, l), p),
     ]
     .spacing(10);
 
@@ -8827,28 +8861,28 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
     let extras = column![
         heading("extras", p),
         background_rows(state, p, l),
-        switch_row(
+        ui::switch_row(
             "Translucent panes",
             "Panes at 92% opacity so Hyprland's blur shows through",
             x.translucent_panes,
             Some(Message::ToggleExtra(Extra::Translucent)),
             p
         ),
-        switch_row(
+        ui::switch_row(
             "Show platform tags",
             "mx / dc next to names, so you always know where a message goes",
             x.show_network_tags,
             Some(Message::ToggleExtra(Extra::Tags)),
             p
         ),
-        switch_row(
+        ui::switch_row(
             "Plain-text mode",
             "No image downloads or previews: just text, links and code",
             x.plain_text_mode,
             Some(Message::ToggleExtra(Extra::PlainText)),
             p
         ),
-        switch_row(
+        ui::switch_row(
             "Message bubbles",
             "Yours on the right, theirs on the left, as in WhatsApp (not in irc density)",
             x.bubbles,
@@ -8885,38 +8919,11 @@ fn bubble_rows<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let x = &state.extras;
-    let (fill, ctrl) = (p.background(), p.border_ctrl());
     let picker = |mine: bool, now: theme::BubbleColor| {
-        let mut colors = row![].spacing(2);
-        for color in theme::BubbleColor::ALL {
-            colors = colors.push(segment(
-                color.label(),
-                now == color,
-                Message::BubbleColorChosen(mine, color),
-                p,
-                l,
-            ));
-        }
-        container(colors)
-            .padding(3)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: iced::border::rounded(8).color(ctrl).width(1),
-                ..container::Style::default()
-            })
+        let colors = theme::BubbleColor::ALL.into_iter().map(move |c| (c.label(), now == c, Message::BubbleColorChosen(mine, c)));
+        ui::segmented(colors, p, l)
     };
-    let line = |title: &'a str, sub: String, control: Element<'a, Message>| {
-        column![
-            row![
-                column![ui::sans(title, 14.0, Weight::Normal, p.text_bright()), text(sub).size(12).color(p.text_muted())].width(Length::Fill),
-                control,
-            ]
-            .spacing(12)
-            .align_y(iced::Alignment::Center)
-            .padding([10, 0]),
-            ui::hline(p),
-        ]
-    };
+    let line = |title: &'a str, sub: String, control: Element<'a, Message>| ui::setting_line(title, sub, control, p);
     let opacity = slider(10.0..=100.0, f32::from(x.bubble_opacity), |v| {
         Message::BubbleOpacity(v.round() as u8)
     })
@@ -8927,12 +8934,12 @@ fn bubble_rows<'a>(
         line(
             "Your bubbles",
             "theme: your accent · network: the network's colour".into(),
-            picker(true, x.bubble_mine).into()
+            picker(true, x.bubble_mine)
         ),
         line(
             "Their bubbles",
             "theme: the panes' second colour".into(),
-            picker(false, x.bubble_theirs).into()
+            picker(false, x.bubble_theirs)
         ),
         line(
             "Bubble opacity",
@@ -8946,34 +8953,17 @@ fn bubble_rows<'a>(
 /// The Rice page's background: which animation, and a picture behind it all.
 fn background_rows<'a>(state: &'a App, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let x = &state.extras;
-    let mut animations = row![segment("off", !x.digital_rain, Message::AnimationChosen(None), p, l)].spacing(2);
-    for animation in theme::Animation::ALL {
-        animations = animations.push(segment(animation.label(), x.digital_rain && x.animation == animation, Message::AnimationChosen(Some(animation)), p, l));
-    }
-    let (fill, ctrl) = (p.background(), p.border_ctrl());
-    let picker = container(animations).padding(3).style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(ctrl).width(1),
-        ..container::Style::default()
-    });
+    let animations = std::iter::once(("off", !x.digital_rain, Message::AnimationChosen(None)))
+        .chain(theme::Animation::ALL.into_iter().map(|a| (a.label(), x.digital_rain && x.animation == a, Message::AnimationChosen(Some(a)))));
+    let picker = ui::segmented(animations, p, l);
     let image_name = state.background.as_ref().and_then(|(path, _)| path.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let mut image_actions = row![button(ui::mono("choose…", 12.0, p.text())).on_press(Message::PickBackground).padding([6, 10]).style(flat_button_style(p))].spacing(4);
+    let mut image_actions = row![button(ui::mono("choose…", 12.0, p.text())).on_press(Message::PickBackground).padding([6, 10]).style(flat_button_style(p, l))].spacing(4);
     if image_name.is_some() {
-        image_actions = image_actions.push(button(ui::mono("remove", 12.0, p.text())).on_press(Message::ClearBackground).padding([6, 10]).style(flat_button_style(p)));
+        image_actions = image_actions.push(button(ui::mono("remove", 12.0, p.text())).on_press(Message::ClearBackground).padding([6, 10]).style(flat_button_style(p, l)));
     }
-    let line = |title: &'a str, sub: String, control: Element<'a, Message>| {
-        column![
-            row![
-                column![ui::sans(title, 14.0, Weight::Normal, p.text_bright()), text(sub).size(12).color(p.text_muted())].width(Length::Fill),
-                control,
-            ]
-            .align_y(iced::Alignment::Center)
-            .padding([10, 0]),
-            ui::hline(p),
-        ]
-    };
+    let line = |title: &'a str, sub: String, control: Element<'a, Message>| ui::setting_line(title, sub, control, p);
     column![
-        line("Background animation", "Behind the panes, drawn in your accent and muted text".into(), picker.into()),
+        line("Background animation", "Behind the panes, drawn in your accent and muted text".into(), picker),
         line(
             "Background image",
             image_name.map_or("None · shows in the gaps, and faintly through translucent panes".into(), |n| format!("{n} · shows in the gaps, and faintly through translucent panes")),
@@ -8990,7 +8980,7 @@ fn source_card<'a>(
     (meta, meta_color): (String, iced::Color),
     on: bool,
     msg: Message,
-    p: &theme::Palette,
+    p: &theme::Palette, l: &theme::Layout,
 ) -> Element<'a, Message> {
     let edge = if on { p.accent() } else { p.border_ctrl() };
     let fill = if on { theme::mix(p.surface(), p.surface_alt(), 0.5) } else { iced::Color::TRANSPARENT };
@@ -8998,9 +8988,12 @@ fn source_card<'a>(
     let radio = container(ui::swatch(dot, 6.0, 6.0, 3.0))
         .center_x(16)
         .center_y(16)
-        .style(move |_| container::Style {
-            border: iced::border::rounded(8).color(edge).width(2),
-            ..container::Style::default()
+        .style({
+            let radius = l.rounding;
+            move |_| container::Style {
+                border: iced::border::rounded(radius).color(edge).width(2),
+                ..container::Style::default()
+            }
         });
     button(
         row![
@@ -9019,10 +9012,13 @@ fn source_card<'a>(
     .on_press(msg)
     .width(Length::Fill)
     .padding([12, 14])
-    .style(move |_, _| button::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..button::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_, _| button::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..button::Style::default()
+        }
     })
     .into()
 }
@@ -9078,14 +9074,14 @@ fn color_editor<'a>(edit: &'a ColorEdit, derived: bool, p: &'a theme::Palette, l
     };
     let valid = theme::valid_hex(&edit.hex).is_some();
     let mut actions = row![
-        text_input("#rrggbb", &edit.hex).on_input(Message::ColorHex).font(*ui::MONO).size(13).width(120),
+        text_input("#rrggbb", &edit.hex).style(ui::input_style(p, l)).on_input(Message::ColorHex).font(*ui::MONO).size(13).width(120),
         ui::swatch(theme::from_hsl(edit.hsl), 28.0, 28.0, 6.0),
         ui::mono(if valid { "" } else { "not a #rrggbb color" }, 12.0, p.warning()).width(Length::Fill),
     ]
     .spacing(12)
     .align_y(iced::Alignment::Center);
     if derived {
-        actions = actions.push(button(ui::mono("back to derived", 12.0, p.text())).on_press(Message::ColorReset).padding([6, 10]).style(flat_button_style(p)));
+        actions = actions.push(button(ui::mono("back to derived", 12.0, p.text())).on_press(Message::ColorReset).padding([6, 10]).style(flat_button_style(p, l)));
     }
     actions = actions.push(ui::primary_button(ui::mono("done", 12.0, p.accent_text()), Some(Message::EditColor(None)), p, l));
     let fill = p.background();
@@ -9105,7 +9101,7 @@ fn color_editor<'a>(edit: &'a ColorEdit, derived: bool, p: &'a theme::Palette, l
 }
 
 /// A read-only layout value with a bar showing it against `max`.
-fn knob<'a>(key: &'a str, value: f32, max: f32, p: &theme::Palette) -> Element<'a, Message> {
+fn knob<'a>(key: &'a str, value: f32, max: f32, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let filled = ((value / max).clamp(0.0, 1.0) * 100.0).round() as u16;
     let (fill, edge, track, accent) = (p.panel_dim(), p.border(), p.surface_alt(), p.accent());
     let bar = container(
@@ -9131,7 +9127,7 @@ fn knob<'a>(key: &'a str, value: f32, max: f32, p: &theme::Palette) -> Element<'
         column![
             ui::mono(key, 11.0, p.text_muted()),
             row![
-                ui::mono_bold(format!("{value}"), 18.0, p.text_bright()),
+                ui::mono_bold(format!("{value}"), ui::T_XL, p.text_bright()),
                 ui::mono(" px", 11.0, p.text_muted()),
             ]
             .align_y(iced::Alignment::End),
@@ -9141,10 +9137,13 @@ fn knob<'a>(key: &'a str, value: f32, max: f32, p: &theme::Palette) -> Element<'
     )
     .padding([10, 12])
     .width(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     })
     .into()
 }
@@ -9161,12 +9160,12 @@ fn filter_chip<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let on = current == filter;
-    let (fill, radius) = (if on { p.surface_alt() } else { iced::Color::TRANSPARENT }, l.control_radius());
+    let (fill, hover, radius) = (if on { p.surface_alt() } else { iced::Color::TRANSPARENT }, p.hover(), l.control_radius());
     let button = button(ui::icon(icon, 16.0, if on { color } else { p.text_muted() }))
         .on_press(Message::HomeFilter(filter))
         .padding([5, 9])
-        .style(move |_, _| button::Style {
-            background: Some(fill.into()),
+        .style(move |_, status| button::Style {
+            background: Some(if !on && status == button::Status::Hovered { hover } else { fill }.into()),
             border: iced::border::rounded(radius),
             ..button::Style::default()
         });
@@ -9178,76 +9177,32 @@ fn filter_chip<'a>(
     .into()
 }
 
-fn segment<'a>(label: &'a str, on: bool, msg: Message, p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
-    let (fill, fg) = if on {
-        (p.surface_alt(), p.text_bright())
-    } else {
-        (iced::Color::TRANSPARENT, p.text_muted())
-    };
-    let radius = l.control_radius();
-    button(ui::mono(label, 12.0, fg))
-        .on_press(msg)
-        .padding([6, 14])
-        .style(move |_, _| button::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(radius),
-            ..button::Style::default()
-        })
-        .into()
-}
-
-fn switch_row<'a>(title: &'a str, sub: &'a str, on: bool, msg: Option<Message>, p: &theme::Palette) -> Element<'a, Message> {
-    let (track, knob) = if on { (p.accent(), p.accent_text()) } else { (p.border_ctrl(), p.text_muted()) };
-    let switch = container(ui::swatch(knob, 16.0, 16.0, 8.0))
-        .width(38)
-        .height(22)
-        .padding(3)
-        .align_x(if on { iced::Alignment::End } else { iced::Alignment::Start })
-        .style(move |_| container::Style {
-            background: Some(track.into()),
-            border: iced::border::rounded(11),
-            ..container::Style::default()
-        });
-    column![
-        button(
-            row![
-                column![
-                    ui::sans(title, 14.0, Weight::Normal, p.text_bright()),
-                    text(sub).size(12).color(p.text_muted()),
-                ]
-                .width(Length::Fill),
-                switch,
-            ]
-            .align_y(iced::Alignment::Center),
-        )
-        .on_press_maybe(msg)
-        .padding([10, 0])
-        .style(|_, _| button::Style::default()),
-        ui::hline(p),
-    ]
-    .into()
-}
-
 /// A tiny drawing of the shell in the current colors.
-fn rice_preview<'a>(p: &theme::Palette) -> Element<'a, Message> {
+fn rice_preview<'a>(p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mini = |content: Element<'a, Message>, width: Length, focused: bool| {
         let (fill, edge) = (p.surface(), if focused { p.accent() } else { p.border() });
         container(content)
             .width(width)
             .height(Length::Fill)
             .padding(6)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                border: iced::border::rounded(4).color(edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.chip_radius();
+                move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: iced::border::rounded(radius).color(edge).width(1),
+                    ..container::Style::default()
+                }
             })
     };
     let line = |color: iced::Color, width: f32| ui::swatch(color, width, 5.0, 2.0);
     let (bg, ctrl) = (p.background(), p.border_ctrl());
-    let input = container(Space::new()).width(Length::Fill).height(14).style(move |_| container::Style {
-        background: Some(bg.into()),
-        border: iced::border::rounded(3).color(ctrl).width(1),
-        ..container::Style::default()
+    let input = container(Space::new()).width(Length::Fill).height(14).style({
+        let radius = l.chip_radius();
+        move |_| container::Style {
+            background: Some(bg.into()),
+            border: iced::border::rounded(radius).color(ctrl).width(1),
+            ..container::Style::default()
+        }
     });
     let window = row![
         mini(column![ui::swatch(p.surface_alt(), 12.0, 12.0, 3.0), ui::swatch(p.accent(), 12.0, 12.0, 3.0)].spacing(4).into(), Length::Fixed(24.0), false),
@@ -9273,10 +9228,13 @@ fn rice_preview<'a>(p: &theme::Palette) -> Element<'a, Message> {
     let fill = p.background();
     column![
         ui::mono("LIVE PREVIEW", 11.0, p.text_muted()),
-        container(window).style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: iced::border::rounded(6),
-            ..container::Style::default()
+        container(window).style({
+            let radius = l.control_radius();
+            move |_| container::Style {
+                background: Some(fill.into()),
+                border: iced::border::rounded(radius),
+                ..container::Style::default()
+            }
         }),
     ]
     .spacing(10)
@@ -9301,10 +9259,13 @@ fn rice_export<'a>(state: &'a App) -> Element<'a, Message> {
             container(ui::mono(toml, 11.0, p.text()))
                 .padding(12)
                 .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(fill.into()),
-                    border: iced::border::rounded(6),
-                    ..container::Style::default()
+                .style({
+                    let radius = l.control_radius();
+                    move |_| container::Style {
+                        background: Some(fill.into()),
+                        border: iced::border::rounded(radius),
+                        ..container::Style::default()
+                    }
                 }),
         )
         .height(Length::Fill),
@@ -9320,9 +9281,10 @@ fn rice_export<'a>(state: &'a App) -> Element<'a, Message> {
                 button(container(ui::sans("Share to #rice-showcase", 13.0, Weight::Normal, p.text_muted())).center_x(Length::Fill))
                     .padding([6, 10])
                     .width(Length::Fill)
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
                 "Sharing a theme to a room isn't built yet: paste the exported text.",
                 p,
+                l,
             ),
         ]
         .spacing(8),
@@ -9337,6 +9299,7 @@ fn voice_page<'a>(
     session: &'a Session,
     mesh: &'a mesh_ui::Mesh,
     p: &'a theme::Palette,
+    l: &theme::Layout,
 ) -> Element<'a, Message> {
     let (ptt, gain, prefs) = (mesh.ptt, mesh.input_volume, mesh.audio);
     let discord = match &session.discord_voice {
@@ -9347,23 +9310,25 @@ fn voice_page<'a>(
     column![
         page_header("Voice & audio", "Devices for 1:1 calls, and Discord voice.", p),
         audio_view(session, p),
-        row![
-            text(format!("Input volume in Aflos calls: {gain}%")).size(13).width(260),
+        ui::setting_line(
+            "Input volume in Aflos calls",
+            format!("{gain}%"),
             slider(0.0..=200.0, gain as f32, |v| Message::MeshCall(mesh_calls::Msg::Gain(v.round() as u32)))
                 .step(5.0_f32)
-                .on_release(Message::MeshCall(mesh_calls::Msg::GainSaved))
-                .width(220),
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center),
-        audio_processing(mesh, prefs, p),
+                .on_release(Message::MeshCall(mesh_calls::Msg::GainSaved)),
+            p,
+        ),
+        audio_processing(mesh, prefs, p, l),
         voice_quality(prefs, p),
-        fx_ui::view(mesh, p),
-        button(text(format!("{} Push to talk in calls: hold {}", if ptt { "☑" } else { "☐" }, mesh.keys.ptt)).size(13))
-            .on_press(Message::MeshCall(mesh_calls::Msg::PttSetting(!ptt)))
-            .padding([4, 0])
-            .style(flat_button_style(p)),
-        hotkeys::settings(&mesh.keys, p),
+        fx_ui::view(mesh, p, l),
+        ui::switch_row(
+            "Push to talk in calls",
+            format!("Hold {} to talk", mesh.keys.ptt),
+            ptt,
+            Some(Message::MeshCall(mesh_calls::Msg::PttSetting(!ptt))),
+            p,
+        ),
+        hotkeys::settings(&mesh.keys, p, l),
         text(discord).size(13).color(p.text_muted()),
         text("Aflos calls have no echo cancellation yet: use headphones, or an EasyEffects input preset with an echo canceller.")
             .size(13)
@@ -9390,20 +9355,12 @@ fn voice_quality<'a>(prefs: mesh_ui::AudioPrefs, p: &'a theme::Palette) -> Eleme
         Message::MeshCall(mesh_calls::Msg::Audio(next, true))
     })
     .padding(4);
-    row![
-        text("Voice quality in Aflos calls").size(13).width(260),
+    ui::setting_line(
+        "Voice quality in Aflos calls",
+        format!("{} kb/s · about {} kb/s up in a call of 5", now.2, fx_ui::upload(now.2, 5)),
         pick,
-        text(format!(
-            "{} kb/s · about {} kb/s up in a call of 5",
-            now.2,
-            fx_ui::upload(now.2, 5)
-        ))
-        .size(12)
-        .color(p.text_muted()),
-    ]
-    .spacing(12)
-    .align_y(iced::Alignment::Center)
-    .into()
+        p,
+    )
 }
 
 /// SPEC-audio A3 to A5: the switches, the sensitivity over the live meter,
@@ -9412,16 +9369,13 @@ fn audio_processing<'a>(
     mesh: &mesh_ui::Mesh,
     prefs: mesh_ui::AudioPrefs,
     p: &'a theme::Palette,
+    l: &theme::Layout,
 ) -> Element<'a, Message> {
     let call = |m: mesh_calls::Msg| Message::MeshCall(m);
-    let mark = |on: bool| if on { "☑" } else { "☐" };
-    let switch = |label: &str, on: bool, set: fn(&mut mesh_ui::AudioPrefs, bool)| {
+    let switch = |label: &'static str, on: bool, set: fn(&mut mesh_ui::AudioPrefs, bool)| {
         let mut next = prefs;
         set(&mut next, !on);
-        button(text(format!("{} {label}", mark(on))).size(13))
-            .on_press(call(mesh_calls::Msg::Audio(next, true)))
-            .padding([4, 0])
-            .style(flat_button_style(p))
+        ui::toggle(label, on, Some(call(mesh_calls::Msg::Audio(next, true))), p, l)
     };
     // The meter: -70 to 0 dBFS, green while the mic goes out.
     let (level, open) = mesh.level.unwrap_or((-90.0, false));
@@ -9458,13 +9412,13 @@ fn audio_processing<'a>(
     let mut automatic = prefs;
     automatic.threshold = None;
     let mut sensitivity = row![
-        button(text(format!("{} Automatic input sensitivity", mark(auto))).size(13))
-            .on_press(call(mesh_calls::Msg::Audio(
-                if auto { manual } else { automatic },
-                true
-            )))
-            .padding([4, 0])
-            .style(flat_button_style(p))
+        ui::toggle(
+            "Automatic input sensitivity",
+            auto,
+            Some(call(mesh_calls::Msg::Audio(if auto { manual } else { automatic }, true))),
+            p,
+            l,
+        )
     ]
     .spacing(12)
     .align_y(iced::Alignment::Center);
@@ -9484,32 +9438,29 @@ fn audio_processing<'a>(
                 .color(p.text_muted()),
         );
     }
-    let output = row![
-        text(format!("Output volume in Aflos calls: {}%", prefs.output))
-            .size(13)
-            .width(260),
+    let output = ui::setting_line(
+        "Output volume in Aflos calls",
+        format!("{}%", prefs.output),
         slider(0.0..=200.0, prefs.output as f32, move |v| {
             let mut next = prefs;
             next.output = v.round() as u32;
             call(mesh_calls::Msg::Audio(next, false))
         })
         .step(5.0_f32)
-        .on_release(call(mesh_calls::Msg::AudioSaved))
-        .width(220),
-    ]
-    .spacing(12)
-    .align_y(iced::Alignment::Center);
+        .on_release(call(mesh_calls::Msg::AudioSaved)),
+        p,
+    );
     let test = match mesh.mic_test {
         None => row![
-            button(text("Test my mic").size(13))
+            button(text("Test my mic").size(13)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(Some(false))))
                 .padding([4, 10]),
-            button(text("Test and hear myself").size(13))
+            button(text("Test and hear myself").size(13)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(Some(true))))
                 .padding([4, 10]),
         ],
         Some(_) => row![
-            button(text("Stop the test").size(13))
+            button(text("Stop the test").size(13)).style(flat_button_style(p, l))
                 .on_press(call(mesh_calls::Msg::MicTest(None)))
                 .padding([4, 10])
         ],
@@ -9536,7 +9487,7 @@ fn audio_processing<'a>(
     .into()
 }
 
-fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme::Palette) -> Element<'a, Message> {
+fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     use sounds::Sound;
     let row_of = |sound: Sound| -> Element<'a, Message> {
         let file = settings.files.get(&sound.key());
@@ -9544,10 +9495,14 @@ fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme:
             .and_then(|f| std::path::Path::new(f).file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "built-in".into());
-        let small = |label: &'static str, msg: Message| button(text(label).size(12)).on_press(msg).padding([4, 10]).style(flat_button_style(p));
-        let mut actions = row![small("▶ Play", Message::SoundTest(sound)), small("Choose…", Message::SoundPick(sound))].spacing(4);
+        let small = |label: Element<'a, Message>, msg: Message| button(label).on_press(msg).padding([4, 10]).style(flat_button_style(p, l));
+        let mut actions = row![
+            small(ui::icon_text(ui::Icon::Play, "Play", ui::T_MD, p.text()), Message::SoundTest(sound)),
+            small(text("Choose…").size(ui::T_MD).into(), Message::SoundPick(sound))
+        ]
+        .spacing(4);
         if file.is_some() {
-            actions = actions.push(small("Reset", Message::SoundReset(sound)));
+            actions = actions.push(small(text("Reset").size(ui::T_MD).into(), Message::SoundReset(sound)));
         }
         column![
             row![
@@ -9573,9 +9528,9 @@ fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme:
     .align_y(iced::Alignment::Center);
     column![
         page_header("Sounds", "Built-in sounds, or your own: WAV, MP3, OGG or FLAC. Each network rings its own way.", p),
-        switch_row("Play sounds", "Message chirps, call rings and voice channel cues", settings.enabled, Some(Message::SoundsEnabled(!settings.enabled)), p),
+        ui::switch_row("Play sounds", "Message chirps, call rings and voice channel cues", settings.enabled, Some(Message::SoundsEnabled(!settings.enabled)), p),
         volume,
-        switch_row(
+        ui::switch_row(
             "Autoplay profile songs",
             "Play a friend's profile song when you open their profile. Off, it waits for its play button.",
             autoplay,
@@ -9591,7 +9546,7 @@ fn sounds_page<'a>(settings: &'a sounds::Settings, autoplay: bool, p: &'a theme:
     .into()
 }
 
-fn keybinds_page<'a>(p: &theme::Palette) -> Element<'a, Message> {
+fn keybinds_page<'a>(p: &theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let mut rows = column![].spacing(2);
     for (keys, what) in [
         ("Alt+1..9", "Switch to space n on the rail"),
@@ -9602,7 +9557,7 @@ fn keybinds_page<'a>(p: &theme::Palette) -> Element<'a, Message> {
         rows = rows.push(
             column![
                 row![
-                    container(ui::outline_chip(ui::mono(keys, 12.0, p.text_bright()), p)).width(140),
+                    container(ui::outline_chip(ui::mono(keys, 12.0, p.text_bright()), p, l)).width(140),
                     text(what).size(14).color(p.text()),
                 ]
                 .spacing(12)
@@ -9748,27 +9703,20 @@ fn add_friend_view<'a>(
                 .padding([10, 16]),
             DISCORD_REQUESTS_UNSUPPORTED,
             p,
+            l,
         ),
         _ => ui::primary_button(ui::sans("Send", 14.0, Weight::Semibold, p.accent_text()), None, p, l)
             .padding([10, 16])
             .into(),
     };
-    let (muted, bright, selection) = (p.text_muted(), p.text_bright(), theme::alpha(p.accent(), 0.35));
     let input = text_input("@someone:matrix.org  or  discord_name", &dialog.query)
         .id(iced::widget::Id::new(FRIEND_INPUT))
         .on_input(Message::FriendQuery)
         .on_submit(Message::FriendSend)
-        .padding([10, 0])
+        .padding([10.0, l.gap()])
         .size(14)
         .font(*ui::MONO)
-        .style(move |_, _| text_input::Style {
-            background: iced::Color::TRANSPARENT.into(),
-            border: iced::Border::default(),
-            icon: muted,
-            placeholder: muted,
-            value: bright,
-            selection,
-        });
+        .style(ui::bare_input_style(p, l));
     let fill = p.background();
     let field = container(
         row![
@@ -9780,20 +9728,21 @@ fn add_friend_view<'a>(
         .align_y(iced::Alignment::Center),
     )
     .padding(iced::Padding { top: 4.0, right: 4.0, bottom: 4.0, left: 14.0 })
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     });
 
-    let mut modes = row![].spacing(6);
-    for (mode, label) in [
-        (FriendMode::Auto, "auto-detect"),
-        (FriendMode::Matrix, "matrix"),
-        (FriendMode::Discord, "discord"),
-    ] {
-        modes = modes.push(segment(label, dialog.mode == mode, Message::FriendMode(mode), p, l));
-    }
+    let modes = ui::segmented(
+        [(FriendMode::Auto, "auto-detect"), (FriendMode::Matrix, "matrix"), (FriendMode::Discord, "discord")]
+            .map(|(mode, label)| (label, dialog.mode == mode, Message::FriendMode(mode))),
+        p,
+        l,
+    );
 
     let mut col = column![
         row![
@@ -9849,10 +9798,13 @@ fn add_friend_view<'a>(
             )
             .padding([12, 14])
             .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(card.into()),
-                border: iced::border::rounded(8).color(card_edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    background: Some(card.into()),
+                    border: iced::border::rounded(radius).color(card_edge).width(1),
+                    ..container::Style::default()
+                }
             }),
         );
     }
@@ -9867,9 +9819,12 @@ fn add_friend_view<'a>(
         container(text(explain).size(12).color(p.text_muted()))
             .padding([10, 12])
             .width(Length::Fill)
-            .style(move |_| container::Style {
-                border: iced::border::rounded(8).color(box_edge).width(1),
-                ..container::Style::default()
+            .style({
+                let radius = l.rounding;
+                move |_| container::Style {
+                    border: iced::border::rounded(radius).color(box_edge).width(1),
+                    ..container::Style::default()
+                }
             }),
     );
     if let Some((note, error)) = &dialog.note {
@@ -9901,14 +9856,14 @@ fn add_friend_view<'a>(
                     button(text("Ignore").size(13))
                         .on_press(Message::PendingIgnore(contact.room_id.clone()))
                         .padding([6, 12])
-                        .style(flat_button_style(p)),
+                        .style(flat_button_style(p, l)),
                 );
         } else {
             line = line.push(
                 button(text("Cancel").size(13))
                     .on_press(Message::PendingCancel(contact.room_id.clone(), contact.user_id.clone()))
                     .padding([6, 12])
-                    .style(flat_button_style(p)),
+                    .style(flat_button_style(p, l)),
             );
         }
         pending = pending.push(column![container(line).padding([8, 4]), ui::hline(p)]);
@@ -9918,7 +9873,7 @@ fn add_friend_view<'a>(
     let scrim = theme::alpha(p.background(), 0.6);
     container(iced::widget::opaque(
         ui::pane(col.padding(24), true, p, l, false)
-            .max_width(720)
+            .max_width(theme::MODAL_LG)
             .max_height(720),
     ))
     .width(Length::Fill)
@@ -10069,7 +10024,7 @@ fn create_view<'a>(
     .spacing(16);
     let scrim = theme::alpha(p.background(), 0.6);
     container(iced::widget::opaque(
-        ui::pane(col.padding(24), true, p, l, false).max_width(460),
+        ui::pane(col.padding(24), true, p, l, false).max_width(theme::MODAL_SM),
     ))
     .width(Length::Fill)
     .height(Length::Fill)
@@ -10096,22 +10051,14 @@ fn join_server_view<'a>(
         l,
     )
     .padding([10, 16]);
-    let (muted, bright, selection) = (p.text_muted(), p.text_bright(), theme::alpha(p.accent(), 0.35));
     let input = text_input("https://…", &dialog.link)
         .id(iced::widget::Id::new(INVITE_INPUT))
         .on_input(Message::JoinServerLink)
         .on_submit(Message::JoinServerSubmit)
-        .padding([10, 0])
+        .padding([10.0, l.gap()])
         .size(14)
         .font(*ui::MONO)
-        .style(move |_, _| text_input::Style {
-            background: iced::Color::TRANSPARENT.into(),
-            border: iced::Border::default(),
-            icon: muted,
-            placeholder: muted,
-            value: bright,
-            selection,
-        });
+        .style(ui::bare_input_style(p, l));
     let (fill, edge) = (p.background(), p.border_ctrl());
     let field = container(
         row![container(ui::mono_bold(dialog.network.tag(), 11.0, net_color(dialog.network, p))).width(20), input, join]
@@ -10119,10 +10066,13 @@ fn join_server_view<'a>(
             .align_y(iced::Alignment::Center),
     )
     .padding(iced::Padding { top: 4.0, right: 4.0, bottom: 4.0, left: 14.0 })
-    .style(move |_| container::Style {
-        background: Some(fill.into()),
-        border: iced::border::rounded(8).color(edge).width(1),
-        ..container::Style::default()
+    .style({
+        let radius = l.rounding;
+        move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::border::rounded(radius).color(edge).width(1),
+            ..container::Style::default()
+        }
     });
 
     let mut col = column![
@@ -10148,7 +10098,7 @@ fn join_server_view<'a>(
     }
 
     let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(ui::pane(col.padding(24), true, p, l, false).max_width(560)))
+    container(iced::widget::opaque(ui::pane(col.padding(24), true, p, l, false).max_width(theme::MODAL_MD)))
         .width(Length::Fill)
         .height(Length::Fill)
         .center_x(Length::Fill)
@@ -10162,7 +10112,7 @@ fn join_server_view<'a>(
 
 /// Secure Backup controls: status, set-up (shows the recovery key once), and
 /// restore-with-recovery-key to recover previously-undecryptable messages.
-fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette) -> Element<'a, Message> {
+fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let status_text = match backup.status {
         Some(BackupStatus::Enabled) => "Enabled — your message keys are backed up.",
         Some(BackupStatus::Disabled) => {
@@ -10181,9 +10131,9 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette) -> Element
         "Reset Secure Backup (old backup becomes unreadable)"
     };
     let setup_btn: Element<'_, Message> = if backup.busy {
-        button(text("Working…").size(13)).padding(8).into()
+        ui::primary_button(text("Working…").size(13), None, palette, l).padding(8).into()
     } else {
-        button(text(setup_label).size(13))
+        ui::primary_button(text(setup_label).size(13), None, palette, l)
             .on_press(Message::SetupBackup)
             .padding(8)
             .into()
@@ -10204,13 +10154,16 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette) -> Element
                 .color(palette.danger()),
         );
         col = col.push(
-            container(text(key.clone()).size(15).color(palette.text()))
+            container(text(key.clone()).size(ui::T_LG).color(palette.text()))
                 .padding(10)
                 .width(Length::Fill)
-                .style(move |_theme| container::Style {
-                    background: Some(surface_alt.into()),
-                    border: iced::border::rounded(6),
-                    ..container::Style::default()
+                .style({
+                    let radius = l.control_radius();
+                    move |_theme| container::Style {
+                        background: Some(surface_alt.into()),
+                        border: iced::border::rounded(radius),
+                        ..container::Style::default()
+                    }
                 }),
         );
     }
@@ -10221,7 +10174,7 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette) -> Element
             .color(palette.text_muted()),
     );
     let mut restore_row = row![
-        text_input("Recovery key", &backup.key_input)
+        text_input("Recovery key", &backup.key_input).style(ui::input_style(palette, l))
             .on_input(Message::RecoveryKeyInput)
             .on_submit(Message::RestoreBackup)
             .padding(8),
@@ -10229,7 +10182,7 @@ fn backup_view<'a>(backup: &'a BackupUi, palette: &'a theme::Palette) -> Element
     .spacing(8);
     if !backup.busy {
         restore_row = restore_row.push(
-            button(text("Restore").size(13))
+            ui::primary_button(text("Restore").size(13), None, palette, l)
                 .on_press(Message::RestoreBackup)
                 .padding(8),
         );

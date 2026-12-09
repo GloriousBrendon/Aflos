@@ -163,6 +163,19 @@ impl Palette {
     pub fn danger(&self) -> Color {
         or_derive(&self.danger, || parse_hex("#e07a7a"))
     }
+    /// Message body text: between `text` and `text_bright`.
+    pub fn body(&self) -> Color {
+        mix(self.text(), self.text_bright(), 0.4)
+    }
+    /// A hovered row or button: lighter than `surface_alt`, so hover and
+    /// selected differ.
+    pub fn hover(&self) -> Color {
+        mix(self.surface_alt(), self.surface(), 0.5)
+    }
+    /// A button held down.
+    pub fn pressed(&self) -> Color {
+        mix(self.surface_alt(), self.background(), 0.3)
+    }
     /// A network's tag colour, from the registry (each differs in lightness
     /// too, so tags aren't told apart by hue alone).
     pub fn network(&self, spec: &aflos_core::networks::NetworkSpec) -> Color {
@@ -185,6 +198,21 @@ impl Palette {
         )
     }
 }
+
+/// Fixed widths (px) of the shell's columns and dialogs.
+pub const RAIL_W: f32 = 64.0;
+pub const CHANNELS_W: f32 = 248.0;
+pub const MEMBERS_W: f32 = 236.0;
+/// Pins, search and threads.
+pub const SIDE_W: f32 = 300.0;
+pub const SETTINGS_NAV_W: f32 = 220.0;
+pub const PREVIEW_W: f32 = 300.0;
+/// Wider than this, side panes sit beside the chat.
+pub const WIDE: f32 = 1100.0;
+pub const BUBBLE_MAX: f32 = 560.0;
+pub const MODAL_SM: f32 = 460.0;
+pub const MODAL_MD: f32 = 560.0;
+pub const MODAL_LG: f32 = 720.0;
 
 /// Gaps, border and rounding, from hyprland.conf or the defaults.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -210,6 +238,18 @@ impl Layout {
     /// Corner radius for buttons and inputs.
     pub fn control_radius(&self) -> f32 {
         self.rounding * 0.6
+    }
+    /// Corner radius for tags, chips and badges.
+    pub fn chip_radius(&self) -> f32 {
+        (self.rounding * 0.4).clamp(3.0, 6.0)
+    }
+    /// The gap between things inside a pane (DESIGN.md §2: `gaps_in`).
+    pub fn gap(&self) -> f32 {
+        self.gaps_in
+    }
+    /// Padding inside panes, rows and dialogs.
+    pub fn pad(&self) -> f32 {
+        self.gaps_in * 2.0
     }
 
     /// Reads `general { gaps_in gaps_out border_size }` and
@@ -928,6 +968,15 @@ fn ensure_contrast(mut fg: Color, bg: Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_follow_the_rice() {
+        let radius = |rounding| Layout { rounding, ..Layout::default() }.chip_radius();
+        assert_eq!((radius(0.0), radius(10.0), radius(40.0)), (3.0, 4.0, 6.0), "chips stay between 3 and 6");
+        let p = Palette::default();
+        assert_ne!(p.hover(), p.surface_alt(), "hover differs from selected");
+        assert_ne!(p.pressed(), p.hover());
+    }
 
     #[test]
     fn hsl_round_trips_and_hex_validates() {

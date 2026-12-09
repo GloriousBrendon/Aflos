@@ -103,7 +103,7 @@ pub(crate) fn section_pane<'a>(
         sub = sub.push(ui::mono(network.tag(), 11.0, p.network(network.spec())));
     }
     let header = column![
-        ui::sans(name, 15.0, Weight::Semibold, p.text_bright()),
+        ui::sans(name, ui::T_LG, Weight::Semibold, p.text_bright()),
         sub.push(ui::mono(format!("{count} chats"), 11.0, p.text_muted())),
     ]
     .spacing(4)
@@ -170,7 +170,7 @@ pub(crate) fn section_pane<'a>(
         .is_some_and(|h| h.supports.actions.contains(&Action::JoinByLink));
     if joins {
         list = list.push(ui::section("join by link", p)).push(
-            text_input("paste an invite link", &state.integrations.join_link)
+            text_input("paste an invite link", &state.integrations.join_link).style(ui::input_style(p, l))
                 .on_input(|s| Message::Integrations(Act::JoinLink(s)))
                 .on_submit(Message::Integrations(Act::Join(network)))
                 .padding([8, 10])
@@ -213,7 +213,6 @@ pub(crate) fn archived<'a>(
         return Vec::new();
     }
     let unread: u64 = chats.iter().map(|(_, c)| c.unread).sum();
-    let arrow = if session.show_archived { "▾" } else { "▸" };
     let mut line = row![
         ui::sans(
             format!("Archived ({})", chats.len()),
@@ -226,9 +225,9 @@ pub(crate) fn archived<'a>(
     .spacing(8)
     .align_y(iced::Alignment::Center);
     if unread > 0 {
-        line = line.push(ui::chip(unread.to_string(), p));
+        line = line.push(ui::chip(unread.to_string(), p, l));
     }
-    let line = line.push(ui::mono(arrow, 12.0, p.text_muted()));
+    let line = line.push(ui::icon(ui::chevron(session.show_archived), ui::T_MD, p.text_muted()));
     let mut rows =
         vec![ui::row_button(line, Message::ToggleArchived, session.show_archived, p, l).into()];
     if session.show_archived {
@@ -287,13 +286,13 @@ pub(crate) fn friends<'a>(f: &'a Friends, session: &'a Session, state: &'a App, 
     let network = f.network;
     let all: &[aflos_integration::Friend] = state.integrations.by_network(network).map(|(_, live)| live.friends.as_slice()).unwrap_or_default();
     let pending = all.iter().filter(|x| matches!(x.kind, FriendKind::Incoming | FriendKind::Outgoing)).count();
-    let mut tabs = row![ui::sans(format!("{} friends", network.spec().name), 15.0, Weight::Semibold, p.text_bright())].spacing(6).align_y(iced::Alignment::Center);
+    let mut tabs = row![ui::sans(format!("{} friends", network.spec().name), ui::T_LG, Weight::Semibold, p.text_bright())].spacing(6).align_y(iced::Alignment::Center);
     for (tab, label) in [(FriendTab::Online, "Online".to_string()), (FriendTab::All, "All".to_string()), (FriendTab::Pending, format!("Pending ({pending})")), (FriendTab::Blocked, "Blocked".to_string())] {
         let color = if f.tab == tab { p.text_bright() } else { p.text_muted() };
-        tabs = tabs.push(iced::widget::button(iced::widget::text(label).size(13).color(color)).on_press(Message::IntFriendsTab(tab)).padding([4, 10]).style(crate::flat_button_style(p)));
+        tabs = tabs.push(iced::widget::button(iced::widget::text(label).size(13).color(color)).on_press(Message::IntFriendsTab(tab)).padding([4, 10]).style(crate::flat_button_style(p, l)));
     }
     let add = row![
-        text_input("Add a friend by their username", &f.add).on_input(Message::IntFriendName).on_submit(Message::IntFriendAct(f.add.clone(), FriendAct::Add)).size(13).padding([6, 10]),
+        text_input("Add a friend by their username", &f.add).style(ui::input_style(p, l)).on_input(Message::IntFriendName).on_submit(Message::IntFriendAct(f.add.clone(), FriendAct::Add)).size(13).padding([6, 10]),
         ui::primary_button(ui::sans("Send request", 13.0, Weight::Semibold, p.accent_text()), (!f.add.trim().is_empty()).then(|| Message::IntFriendAct(f.add.clone(), FriendAct::Add)), p, l),
     ]
     .spacing(8)
@@ -305,7 +304,7 @@ pub(crate) fn friends<'a>(f: &'a Friends, session: &'a Session, state: &'a App, 
         FriendTab::Blocked => x.kind == FriendKind::Blocked,
     });
     let small = |label: &'static str, color: iced::Color, press: Message| -> Element<'a, Message> {
-        iced::widget::button(iced::widget::text(label).size(12).color(color)).on_press(press).padding([4, 10]).style(crate::flat_button_style(p)).into()
+        iced::widget::button(iced::widget::text(label).size(12).color(color)).on_press(press).padding([4, 10]).style(crate::flat_button_style(p, l)).into()
     };
     let mut list = column![].spacing(2);
     for x in shown {
@@ -337,7 +336,7 @@ pub(crate) fn friends<'a>(f: &'a Friends, session: &'a Session, state: &'a App, 
             FriendKind::Blocked => line = line.push(small("Unblock", p.text(), Message::IntFriendAct(id, FriendAct::Remove))),
         }
         let who = crate::people::Person::Integration { network, id: x.id.clone(), name: x.name.clone() };
-        list = list.push(crate::people::on_right(iced::widget::container(line).padding([6, 8]), who));
+        list = list.push(crate::people::on_right(iced::widget::container(line).padding([6, 8]), who, l));
     }
     column![
         iced::widget::container(tabs).padding([10, 16]),
@@ -355,12 +354,13 @@ pub(crate) fn chat_actions<'a>(
     channel: &WebChat,
     p: &'a theme::Palette,
 ) -> Vec<Element<'a, Message>> {
+    let l = &state.layout;
     let network = channel.network;
     let flat_mesh = |label: &'static str, press: Message| -> Element<'a, Message> {
         iced::widget::button(iced::widget::text(label).size(12).color(p.text()))
             .on_press(press)
             .padding([4, 10])
-            .style(crate::flat_button_style(p))
+            .style(crate::flat_button_style(p, l))
             .into()
     };
     // An Aflos chat's panes: its pins.
@@ -384,7 +384,7 @@ pub(crate) fn chat_actions<'a>(
         iced::widget::button(iced::widget::text(label).size(12).color(color))
             .on_press(press)
             .padding([4, 10])
-            .style(crate::flat_button_style(p))
+            .style(crate::flat_button_style(p, l))
             .into()
     };
     // An integration's chat is closed (one person) or left (a group), not
@@ -455,7 +455,7 @@ pub(crate) fn pins<'a>(s: &'a Pins, p: &'a theme::Palette, l: &theme::Layout) ->
     for m in &s.list {
         let when = chrono::DateTime::from_timestamp_millis(m.at_ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         let body: String = if m.text.is_empty() { m.media.first().map(|x| x.name.clone()).unwrap_or_default() } else { m.text.chars().take(240).collect() };
-        let unpin = iced::widget::button(iced::widget::text("Unpin").size(11).color(p.text_muted())).on_press(Message::Pin(m.id.clone(), false)).padding([2, 8]).style(crate::flat_button_style(p));
+        let unpin = iced::widget::button(iced::widget::text("Unpin").size(11).color(p.text_muted())).on_press(Message::Pin(m.id.clone(), false)).padding([2, 8]).style(crate::flat_button_style(p, l));
         list = list.push(
             iced::widget::container(
                 column![
@@ -496,14 +496,14 @@ pub(crate) fn search<'a>(s: &'a Search, p: &'a theme::Palette, l: &theme::Layout
             ui::icon_button(ui::Icon::Close, Some(Message::SearchClose), false, p, l),
         ]
         .align_y(iced::Alignment::Center),
-        text_input("Search messages", &s.query).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(13).padding([5, 8]),
+        text_input("Search messages", &s.query).style(ui::input_style(p, l)).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(13).padding([5, 8]),
     ]
     .spacing(6);
     // An Aflos chat is searched on this device alone (SPEC-search SR2, SR4).
     list = list.push(if s.network == Network::Mesh {
         Element::from(ui::mono("Only finds what this device has synced.", 11.0, p.text_muted()))
     } else {
-        iced::widget::checkbox(s.everywhere).label("Every chat here").on_toggle(Message::SearchEverywhere).size(14).text_size(12).into()
+        ui::toggle("Every chat here", s.everywhere, Some(Message::SearchEverywhere(!s.everywhere)), p, l)
     });
     if s.busy {
         list = list.push(ui::mono("searching…", 11.0, p.text_muted()));
@@ -559,8 +559,8 @@ pub(crate) fn threads<'a>(t: &'a Threads, session: &'a Session, p: &'a theme::Pa
     } else {
         let ready = !t.name.trim().is_empty() && !(t.forum && t.text.trim().is_empty());
         list = list
-            .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).on_input(Message::ThreadName).size(13).padding([5, 8]))
-            .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
+            .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).style(ui::input_style(p, l)).on_input(Message::ThreadName).size(13).padding([5, 8]))
+            .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).style(ui::input_style(p, l)).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
             .push(ui::primary_button(ui::sans("Start", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
     }
     if !t.loaded {
@@ -645,7 +645,7 @@ pub(crate) fn members<'a>(
                     .padding([4, 8])
                     .into(),
                     false => Element::from(iced::widget::container(line).padding([4, 8])),
-                }, who));
+                }, who, l));
             }
         }
     }

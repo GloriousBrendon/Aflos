@@ -3,7 +3,7 @@
 //! breaks: Restart, Turn off, Remove (spec T5, T7).
 
 use super::{Act, Entry, Live, Trouble, logo};
-use crate::{App, Message, flat_button_style, theme, ui};
+use crate::{App, Message, flat_button_style, ui};
 use aflos_core::Network;
 use aflos_integration::{SignIn, State};
 use iced::font::Weight;
@@ -76,9 +76,12 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
             container(col)
                 .padding([10, 12])
                 .width(Length::Fill)
-                .style(move |_| container::Style {
-                    border: iced::border::rounded(8).color(edge).width(1),
-                    ..container::Style::default()
+                .style({
+                    let radius = l.rounding;
+                    move |_| container::Style {
+                        border: iced::border::rounded(radius).color(edge).width(1),
+                        ..container::Style::default()
+                    }
                 }),
         );
     }
@@ -107,9 +110,9 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
     ))
     .on_press(act(Act::Off(entry.id.clone(), !entry.off)))
     .padding([8, 12])
-    .style(flat_button_style(p));
+    .style(flat_button_style(p, l));
     let danger = p.danger();
-    let remove = button(ui::sans(
+    let remove = ui::danger_button(ui::sans(
         if confirm {
             "Really remove? Click again".to_string()
         } else {
@@ -118,15 +121,7 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
         13.0,
         Weight::Semibold,
         danger,
-    ))
-    .on_press(act(Act::Remove(entry.id.clone())))
-    .padding([8, 12])
-    .style(move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered)
-            .then(|| theme::alpha(danger, 0.12).into()),
-        border: iced::border::rounded(6).color(danger).width(1),
-        ..button::Style::default()
-    });
+    ), Some(act(Act::Remove(entry.id.clone()))), p, l);
     body = body
         .push(row![off, Space::new().width(Length::Fill), remove].align_y(iced::Alignment::Center))
         .push(
@@ -149,81 +144,47 @@ pub(crate) fn panel<'a>(state: &'a App, entry: &'a Entry) -> Element<'a, Message
 /// Its settings page: a switch, a choice or a text field each.
 fn settings<'a>(state: &'a App, entry: &'a Entry, live: &'a Live) -> Option<Element<'a, Message>> {
     use aflos_integration::SettingKind;
-    let p = &state.palette;
+    let (p, l) = (&state.palette, &state.layout);
     let fields = &live.hello.as_ref()?.supports.settings;
     if fields.is_empty() {
         return None;
     }
     let stored = state.integrations.settings.get(&entry.id);
-    let mut col = column![ui::section("settings", p)].spacing(10);
+    let mut col = column![ui::section("settings", p)];
     for setting in fields {
         let value = super::setting_value(stored, setting);
         let (id, key) = (entry.id.clone(), setting.key.clone());
-        let control: Element<'a, Message> = match &setting.kind {
+        let (label, help) = (setting.label.as_str(), setting.help.as_deref().unwrap_or_default());
+        col = col.push(match &setting.kind {
             SettingKind::Switch { .. } => {
                 let on = value.as_bool().unwrap_or(false);
-                iced::widget::toggler(on)
-                    .on_toggle(move |v| act(Act::Setting(id.clone(), key.clone(), v.into())))
-                    .into()
+                ui::switch_row(label, help, on, Some(act(Act::Setting(id, key, (!on).into()))), p)
             }
             SettingKind::Choice { choices, .. } => {
-                let (accent, hover, edge) = (p.accent(), p.surface_alt(), p.border_ctrl());
                 let current = value.as_str().unwrap_or_default().to_owned();
-                let mut options = row![].spacing(4);
-                for (choice, label) in choices {
-                    let chosen = *choice == current;
-                    let pick = act(Act::Setting(id.clone(), key.clone(), choice.clone().into()));
-                    options = options.push(
-                        button(text(label.clone()).size(12).color(if chosen {
-                            p.accent_text()
-                        } else {
-                            p.text()
-                        }))
-                        .on_press(pick)
-                        .padding([4, 10])
-                        .style(move |_, status| button::Style {
-                            background: match (chosen, status) {
-                                (true, _) => Some(accent.into()),
-                                (false, button::Status::Hovered) => Some(hover.into()),
-                                _ => None,
-                            },
-                            border: iced::border::rounded(6).color(edge).width(1),
-                            ..button::Style::default()
-                        }),
-                    );
-                }
-                options.wrap().into()
+                let options = choices.iter().map(|(choice, name)| {
+                    (name.as_str(), *choice == current, act(Act::Setting(id.clone(), key.clone(), choice.clone().into())))
+                });
+                ui::setting_line(label, help, ui::segmented(options, p, l), p)
             }
             SettingKind::Text { .. } => {
                 let typed = value.as_str().unwrap_or_default().to_owned();
                 let (id2, key2) = (id.clone(), key.clone());
-                text_input("", &typed)
+                let field = text_input("", &typed)
                     .on_input(move |t| act(Act::SettingDraft(id2.clone(), key2.clone(), t)))
                     .on_submit(act(Act::Setting(id, key, typed.clone().into())))
                     .padding([8, 10])
                     .size(13)
-                    .into()
+                    .style(ui::input_style(p, l));
+                ui::setting_line(label, help, field, p)
             }
-        };
-        let mut item = column![
-            row![
-                ui::sans(setting.label.clone(), 13.0, Weight::Normal, p.text_bright())
-                    .width(Length::Fill),
-                control,
-            ]
-            .spacing(10)
-            .align_y(iced::Alignment::Center)
-        ]
-        .spacing(2);
-        if let Some(help) = &setting.help {
-            item = item.push(text(help.clone()).size(12).color(p.text_muted()));
-        }
-        col = col.push(item);
+        });
     }
     Some(col.into())
 }
 
 fn signed_in<'a>(state: &'a App, network: Network) -> Element<'a, Message> {
+    let l = &state.layout;
     let p = &state.palette;
     let label = if state.accounts.confirm_sign_out {
         "Really sign out? Click again"
@@ -233,16 +194,9 @@ fn signed_in<'a>(state: &'a App, network: Network) -> Element<'a, Message> {
     let danger = p.danger();
     column![
         text("Signed in.").size(13).color(p.text()),
-        button(container(ui::sans(label, 14.0, Weight::Semibold, danger)).center_x(Length::Fill))
-            .on_press(Message::SignOut(network))
+        ui::danger_button(container(ui::sans(label, 14.0, Weight::Semibold, danger)).center_x(Length::Fill), Some(Message::SignOut(network)), p, l)
             .width(Length::Fill)
-            .padding([10, 16])
-            .style(move |_, status| button::Style {
-                background: matches!(status, button::Status::Hovered)
-                    .then(|| theme::alpha(danger, 0.12).into()),
-                border: iced::border::rounded(6).color(danger).width(1),
-                ..button::Style::default()
-            }),
+            .padding([10, 16]),
     ]
     .spacing(12)
     .into()
@@ -290,10 +244,13 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
                     container(
                         container(code)
                             .padding(12)
-                            .style(move |_| container::Style {
-                                background: Some(light.into()),
-                                border: iced::border::rounded(8),
-                                ..container::Style::default()
+                            .style({
+                                let radius = l.rounding;
+                                move |_| container::Style {
+                                    background: Some(light.into()),
+                                    border: iced::border::rounded(radius),
+                                    ..container::Style::default()
+                                }
                             }),
                     )
                     .center_x(Length::Fill),
@@ -308,7 +265,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
             col = col
                 .push(text(prompt.clone()).size(13).color(p.text()))
                 .push(
-                    text_input("", &all.code)
+                    text_input("", &all.code).style(ui::input_style(p, l))
                         .on_input(|c| act(Act::Code(c)))
                         .on_submit(act(Act::Submit(network)))
                         .padding([10, 12])
@@ -322,7 +279,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
                 col = col.push(
                     column![
                         ui::mono(f.label.to_uppercase(), 11.0, p.text_muted()),
-                        text_input("", all.form.get(&f.name).map_or("", String::as_str))
+                        text_input("", all.form.get(&f.name).map_or("", String::as_str)).style(ui::input_style(p, l))
                             .on_input(move |v| act(Act::Field(name.clone(), v)))
                             .on_submit(act(Act::Submit(network)))
                             .secure(f.secret)
@@ -348,7 +305,7 @@ fn sign_in<'a>(state: &'a App, live: &'a Live, network: Network) -> Element<'a, 
                 .on_press(Message::OpenUrl(url.clone()))
                 .width(Length::Fill)
                 .padding(12)
-                .style(flat_button_style(p)),
+                .style(flat_button_style(p, l)),
             );
         }
         Some(SignIn::Failed { error }) => {
