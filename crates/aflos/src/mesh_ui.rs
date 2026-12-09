@@ -1193,7 +1193,12 @@ pub(crate) fn view(state: &App) -> Element<'_, Message> {
             field("USERNAME", &f.username, Msg::Username, false),
             field("PASSWORD", &f.password, Msg::Password, true),
             submit("Unlock", !f.username.trim().is_empty() && !f.password.is_empty()),
-            link_button("Locked out? Start over on this device", Msg::StartOver(true), p),
+            // Muted and set apart, so it isn't clicked in place of Unlock.
+            Space::new().height(16),
+            button(ui::sans("Locked out? Start over on this device", ui::T_UI, Weight::Normal, p.text_muted()))
+                .on_press(Message::MeshForm(Msg::StartOver(true)))
+                .padding(0)
+                .style(iced::widget::button::text),
         ],
         Some(State::None) if f.restoring => {
             let file = f.backup.as_ref().and_then(|b| b.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -1434,7 +1439,15 @@ pub(crate) fn manage(state: &App) -> Element<'_, Message> {
         text("Locks Aflos on this device. Your username and password open it again.")
             .size(12)
             .color(p.text()),
-        action("Log out", "idLock", Some(Msg::LogOut)),
+        // Flat: locking isn't the page's main action.
+        button(
+            container(ui::sans(if s.busy == Some("idLock") { "One moment…" } else { "Log out" }, ui::T_UI, Weight::Semibold, p.text()))
+                .center_x(Length::Fill),
+        )
+        .on_press_maybe(s.busy.is_none().then_some(Message::MeshForm(Msg::LogOut)))
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(flat_button_style(p, l)),
     ]
     .spacing(8)
     .extend(note("idLock"));

@@ -190,10 +190,10 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
     for spec in NETWORKS.iter().filter(|s| listed(s)) {
         let Some(link) = spec_link(state, spec) else { continue };
         let (name, meta, label, color, warn) = match &link {
-            Link::Linked { name, meta } => (name.clone(), meta.clone(), "● synced", p.success(), false),
+            Link::Linked { name, meta } => (name.clone(), meta.clone(), "● connected", p.success(), false),
             _ if !state.linked.iter().any(|id| id == spec.id) => continue,
             Link::Offline => (spec.name.to_string(), "the engine isn't running".to_string(), "▲ offline", p.warning(), true),
-            Link::Connecting => (spec.name.to_string(), "not answering yet".to_string(), "… connecting", p.text_muted(), false),
+            Link::Connecting => (spec.name.to_string(), "not answering yet".to_string(), "connecting…", p.text_muted(), false),
             Link::SignedOut => (spec.name.to_string(), "signed out".to_string(), "▲ needs relink", p.warning(), true),
         };
         let mut title = row![ui::sans(name, 14.0, Weight::Semibold, p.text_bright())].spacing(8).align_y(iced::Alignment::Center);
@@ -236,18 +236,7 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
         let name = live
             .and_then(|l| l.hello.as_ref())
             .map_or(entry.id.clone(), |h| h.name.clone());
-        let (label, color) = match (
-            entry.off,
-            live.and_then(|l| l.trouble.as_ref()),
-            live.and_then(|l| l.state),
-        ) {
-            (true, _, _) => ("turned off", p.text_muted()),
-            (_, Some(crate::integrations::Trouble::Stopped(_)), _) => ("▲ stopped", p.danger()),
-            (_, Some(_), _) => ("… restarting", p.warning()),
-            (_, None, Some(aflos_integration::State::Online)) => ("● synced", p.success()),
-            (_, None, Some(aflos_integration::State::SignedOut)) => ("▲ sign in", p.warning()),
-            _ => ("… connecting", p.text_muted()),
-        };
+        let (label, color) = crate::integrations::status_label(entry, live, p);
         let face: Element<'a, Message> = match live.zip(live.and_then(|l| l.network)) {
             Some((live, network)) => {
                 crate::integrations::logo(live, 24.0, p.network(network.spec()))
@@ -263,7 +252,13 @@ pub(crate) fn page<'a>(state: &'a App, columns: usize) -> Element<'a, Message> {
             container(face).center_x(38).center_y(38),
             column![
                 ui::sans(name, 14.0, Weight::Semibold, p.text_bright()),
-                text("integration").size(12).color(p.text_muted()),
+                // The signed-in account, as native rows show it.
+                text(match live.and_then(|l| l.network).map(|n| link(state, n)) {
+                    Some(Link::Linked { name, .. }) => name,
+                    _ => "integration".to_string(),
+                })
+                .size(12)
+                .color(p.text_muted()),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -660,8 +655,8 @@ fn manage<'a>(
     let l = &state.layout;
     let p = &state.palette;
     let (name, meta, status, color) = match link {
-        Some(Link::Linked { name, meta }) => (name.clone(), meta.clone(), "● synced", p.success()),
-        _ => (format!("Your {} account", spec.name), "not answering yet".to_string(), "… connecting", p.text_muted()),
+        Some(Link::Linked { name, meta }) => (name.clone(), meta.clone(), "● connected", p.success()),
+        _ => (format!("Your {} account", spec.name), "not answering yet".to_string(), "connecting…", p.text_muted()),
     };
     let mut col = column![
         column![

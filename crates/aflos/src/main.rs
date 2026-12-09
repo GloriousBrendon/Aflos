@@ -8930,7 +8930,7 @@ fn settings_page<'a>(session: &'a Session, state: &'a App, width: f32) -> Elemen
         SettingsPage::Accounts => accounts::page(state, if width > 1300.0 { 4 } else { 2 }),
         SettingsPage::Integrations => integrations::page::page(state),
         SettingsPage::Privacy => column![
-            page_header("Privacy & E2EE", "Your message keys, backed up so they follow you.", p),
+            page_header("Privacy & E2EE", "Message key backup, hiding your IP, and link previews.", p),
             ui::switch_row(
                 "Hide my IP",
                 "Everyone reaches you through a relay, friends too. Calls get slower (about a third of a second more delay in South Africa). \
@@ -9133,7 +9133,7 @@ fn rice_page<'a>(state: &'a App) -> Element<'a, Message> {
         ),
         ui::switch_row(
             "Show platform tags",
-            "mx / dc next to names, so you always know where a message goes",
+            "mx · dc · wa… next to names, so you always know where a message goes",
             x.show_network_tags,
             Some(Message::ToggleExtra(Extra::Tags)),
             p
@@ -9567,15 +9567,6 @@ fn rice_export<'a>(state: &'a App) -> Element<'a, Message> {
                 l,
             )
             .width(Length::Fill),
-            ui::not_yet(
-                button(container(ui::sans("Share to #rice-showcase", ui::T_UI, Weight::Normal, p.text_muted())).center_x(Length::Fill))
-                    .padding([6, 10])
-                    .width(Length::Fill)
-                    .style(flat_button_style(p, l)),
-                "Sharing a theme to a room isn't built yet: paste the exported text.",
-                p,
-                l,
-            ),
         ]
         .spacing(8),
         ui::mono("Export copies it to the clipboard.", 11.0, p.text_muted()),
@@ -9620,9 +9611,6 @@ fn voice_page<'a>(
         ),
         hotkeys::settings(&mesh.keys, p, l),
         text(discord).size(ui::T_UI).color(p.text_muted()),
-        text("Aflos calls have no echo cancellation yet: use headphones, or an EasyEffects input preset with an echo canceller.")
-            .size(ui::T_UI)
-            .color(p.text_muted()),
     ]
     .spacing(20)
     .into()
@@ -9860,7 +9848,7 @@ fn keybinds_page<'a>(p: &theme::Palette, l: &theme::Layout) -> Element<'a, Messa
     column![
         page_header("Keybinds", "Keyboard first. These work everywhere in Aflos.", p),
         rows,
-        text("Rebinding isn't supported yet.").size(12).color(p.text_muted()),
+        text("Push to talk and mute keys are set on the Voice & audio page.").size(12).color(p.text_muted()),
     ]
     .spacing(20)
     .into()
