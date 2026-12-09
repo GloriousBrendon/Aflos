@@ -31,7 +31,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
         column![
             ui::sans("Integrations", ui::T_2XL, Weight::Semibold, p.text_bright()),
             text("Other networks come to Aflos as integrations: programs other people make and publish. Install one by its GitHub link, or from a zip.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text_muted()),
         ]
         .spacing(6),
@@ -46,7 +46,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
             } else {
                 "Install"
             },
-            13.0,
+            ui::T_UI,
             Weight::Semibold,
             p.accent_text(),
         ),
@@ -66,12 +66,12 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
             .on_input(|s| act(Act::InstallLink(s)))
             .on_submit(act(Act::InstallFromLink))
             .padding([8, 10])
-            .size(13),
+            .size(ui::T_UI),
             install,
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
-        button(ui::sans("Choose a zip…", 13.0, Weight::Normal, p.text()))
+        button(ui::sans("Choose a zip…", ui::T_UI, Weight::Normal, p.text()))
             .on_press_maybe((!ui_state.busy).then(|| act(Act::InstallPickZip)))
             .padding([6, 10])
             .style(flat_button_style(p, l)),
@@ -79,7 +79,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
     .spacing(8);
     col = col.push(box_);
     if let Some((note, problem)) = &ui_state.note {
-        col = col.push(text(note.clone()).size(13).color(if *problem {
+        col = col.push(text(note.clone()).size(ui::T_UI).color(if *problem {
             p.danger()
         } else {
             p.success()
@@ -91,7 +91,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
 
     let mut list = column![ui::section("installed", p)].spacing(6);
     if state.integrations.entries.is_empty() {
-        list = list.push(text("None yet.").size(13).color(p.text_muted()));
+        list = list.push(text("None yet.").size(ui::T_UI).color(p.text_muted()));
     }
     for entry in &state.integrations.entries {
         let live = state.integrations.live.get(&entry.id);
@@ -127,7 +127,7 @@ pub(crate) fn page<'a>(state: &'a App) -> Element<'a, Message> {
             line = line.push(
                 button(ui::sans(
                     format!("Update to v{newer}"),
-                    13.0,
+                    ui::T_UI,
                     Weight::Normal,
                     p.accent(),
                 ))
@@ -185,27 +185,27 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
             "Made by {publisher}. From {}.",
             prepared.from.describe()
         ))
-        .size(13)
+        .size(ui::T_UI)
         .color(p.text()),
     ]
     .spacing(10);
     if replacing {
         col = col.push(
             text("It replaces the copy you have; its sign-in and settings stay.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
         );
     }
     let mut asks = column![ui::mono("IT ASKS FOR", 11.0, p.text_muted())].spacing(4);
     asks = asks.push(
         text("• The internet, to reach its network")
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
     );
     for perm in &m.permissions {
         asks = asks.push(
             text(format!("• {}", permission(*perm)))
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
         );
     }
@@ -225,7 +225,7 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
         )
     };
     col = col.push(
-        container(text(note).size(13).color(p.text()))
+        container(text(note).size(ui::T_UI).color(p.text()))
             .padding([10, 12])
             .style({
                 let radius = l.rounding;
@@ -237,13 +237,13 @@ fn consent<'a>(state: &'a App, prepared: &'a install::Prepared) -> Element<'a, M
     );
     col = col.push(
         row![
-            button(ui::sans("Cancel", 13.0, Weight::Normal, p.text()))
+            button(ui::sans("Cancel", ui::T_UI, Weight::Normal, p.text()))
                 .on_press(act(Act::InstallCancel))
                 .padding([8, 14])
                 .style(flat_button_style(p, l)),
             Space::new().width(Length::Fill),
             ui::primary_button(
-                ui::sans("Install", 13.0, Weight::Semibold, p.accent_text()),
+                ui::sans("Install", ui::T_UI, Weight::Semibold, p.accent_text()),
                 Some(act(Act::InstallConfirm)),
                 p,
                 l,
@@ -289,7 +289,7 @@ pub(crate) fn crash_dialog<'a>(state: &'a App, id: &'a str) -> Element<'a, Messa
     let (p, l) = (&state.palette, &state.layout);
     let name = name_of(state, id);
     let flat = |label: String, press: Message| {
-        button(ui::sans(label, 13.0, Weight::Normal, p.text()))
+        button(ui::sans(label, ui::T_UI, Weight::Normal, p.text()))
             .on_press(press)
             .padding([8, 12])
             .style(flat_button_style(p, l))
@@ -301,14 +301,14 @@ pub(crate) fn crash_dialog<'a>(state: &'a App, id: &'a str) -> Element<'a, Messa
             text(format!(
                 "Something {name} sent made Aflos close. It isn't running now. Remove it, turn it off for now, or keep it and start it again."
             ))
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
             row![
                 flat(format!("Keep {name}"), act(Act::CrashKeep(id.to_owned()))),
                 flat("Turn it off".into(), act(Act::CrashOff(id.to_owned()))),
                 Space::new().width(Length::Fill),
                 ui::primary_button(
-                    ui::sans(format!("Remove {name}"), 13.0, Weight::Semibold, p.accent_text()),
+                    ui::sans(format!("Remove {name}"), ui::T_UI, Weight::Semibold, p.accent_text()),
                     Some(act(Act::CrashRemove(id.to_owned()))),
                     p,
                     l,
@@ -328,14 +328,14 @@ pub(crate) fn safe_notice<'a>(state: &'a App) -> Element<'a, Message> {
     let mut body = column![
         ui::sans("Integrations are paused", 17.0, Weight::Semibold, p.text_bright()),
         text("Aflos closed while starting, twice in a row (or you started it with --safe), so this time it started without integrations. Start them one at a time; if Aflos closes again, the last one you started is the cause.")
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
     ];
     body = body.push(paused_list(state));
     body = body.push(row![
         Space::new().width(Length::Fill),
         ui::primary_button(
-            ui::sans("Done", 13.0, Weight::Semibold, p.accent_text()),
+            ui::sans("Done", ui::T_UI, Weight::Semibold, p.accent_text()),
             Some(act(Act::SafeSeen)),
             p,
             l
@@ -352,12 +352,12 @@ pub(crate) fn moved_notice<'a>(state: &'a App) -> Element<'a, Message> {
     let body = column![
         ui::sans("WhatsApp and Discord are no longer built in", 17.0, Weight::Semibold, p.text_bright()),
         text("Signing in to personal WhatsApp and Discord accounts from another app is against their terms of service, so Aflos 0.7 took them out. Your Aflos network and Matrix chats are unchanged, and Matrix bridges keep working. Other networks can come back as integrations: Settings → Integrations. Your old WhatsApp and Discord folders were left as they were.")
-            .size(13)
+            .size(ui::T_UI)
             .color(p.text()),
         row![
             Space::new().width(Length::Fill),
             ui::primary_button(
-                ui::sans("OK", 13.0, Weight::Semibold, p.accent_text()),
+                ui::sans("OK", ui::T_UI, Weight::Semibold, p.accent_text()),
                 Some(act(Act::MovedSeen)),
                 p,
                 l
@@ -383,12 +383,12 @@ fn paused_list<'a>(state: &'a App) -> Element<'a, Message> {
             row![
                 ui::sans(
                     name_of(state, &entry.id),
-                    13.0,
+                    ui::T_UI,
                     Weight::Normal,
                     p.text_bright()
                 )
                 .width(Length::Fill),
-                button(ui::sans("Start", 13.0, Weight::Normal, p.accent()))
+                button(ui::sans("Start", ui::T_UI, Weight::Normal, p.accent()))
                     .on_press(act(Act::Resume(entry.id.clone())))
                     .padding([4, 10])
                     .style(flat_button_style(p, l)),
@@ -455,7 +455,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
         .align_y(iced::Alignment::Center);
         if paused {
             line = line.push(
-                button(ui::sans("Start", 13.0, Weight::Normal, p.text()))
+                button(ui::sans("Start", ui::T_UI, Weight::Normal, p.text()))
                     .on_press(act(Act::Resume(entry.id.clone())))
                     .padding([4, 10])
                     .style(flat_button_style(p, l)),
@@ -465,7 +465,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
             .push(
                 button(ui::sans(
                     if entry.off { "Turn on" } else { "Turn off" },
-                    13.0,
+                    ui::T_UI,
                     Weight::Normal,
                     p.text(),
                 ))
@@ -476,7 +476,7 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
             .push(
                 button(ui::sans(
                     if confirm { "Really remove?" } else { "Remove" },
-                    13.0,
+                    ui::T_UI,
                     Weight::Normal,
                     p.danger(),
                 ))
@@ -491,13 +491,13 @@ pub(crate) fn rescue<'a>(state: &'a App) -> Element<'a, Message> {
         column![
             ui::sans("Integrations", 17.0, Weight::Semibold, p.text_bright()),
             text("Turn off or remove one that's causing trouble, without signing in.")
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text()),
             list,
             row![
                 Space::new().width(Length::Fill),
                 ui::primary_button(
-                    ui::sans("Close", 13.0, Weight::Semibold, p.accent_text()),
+                    ui::sans("Close", ui::T_UI, Weight::Semibold, p.accent_text()),
                     Some(act(Act::Rescue(false))),
                     p,
                     l
@@ -521,7 +521,7 @@ fn official_list<'a>(state: &'a App) -> Element<'a, Message> {
         col = col.push(
             row![
                 ui::sans(*name, 14.0, Weight::Normal, p.text_bright()).width(Length::Fill),
-                button(ui::sans("Install", 13.0, Weight::Normal, p.accent()))
+                button(ui::sans("Install", ui::T_UI, Weight::Normal, p.accent()))
                     .on_press(act(Act::InstallOfficial(link.to_string())))
                     .padding([4, 10])
                     .style(flat_button_style(p, l)),

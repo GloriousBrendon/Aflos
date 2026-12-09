@@ -162,7 +162,7 @@ fn integration_volume<'a>(state: &App, network: Network, who: &str, stream: bool
     let (at, _) = all.id_of(network).and_then(|id| all.volumes.get(&integrations::volume_key(id, who, stream))).copied().unwrap_or((100, false));
     let who = who.to_owned();
     row![
-        ui::sans(if stream { "Stream" } else { "Volume" }, 13.0, Weight::Normal, p.text()).width(70),
+        ui::sans(if stream { "Stream" } else { "Volume" }, ui::T_UI, Weight::Normal, p.text()).width(70),
         iced::widget::slider(0.0..=200.0, at as f32, move |v| {
             Message::People(Msg::Volume { network, who: who.clone(), stream, percent: v.round() as u32 })
         })
@@ -222,7 +222,7 @@ pub(crate) fn view<'a>(state: &'a App, who: &'a Person, p: &'a theme::Palette, l
                 let at = mesh.person_volumes.get(id).copied().unwrap_or(100);
                 col = col.push(
                     row![
-                        ui::sans("Volume", 13.0, Weight::Normal, p.text()).width(70),
+                        ui::sans("Volume", ui::T_UI, Weight::Normal, p.text()).width(70),
                         crate::mesh_calls::volume_slider(mesh, id, 180.0),
                         ui::mono(format!("{at:>3}%"), 12.0, p.text_muted()),
                     ]
@@ -328,7 +328,7 @@ pub(crate) fn card<'a>(
                 col = col.push(ui::mono(pr.badges.join(" · "), 11.0, p.accent()));
             }
             if !pr.bio.is_empty() {
-                col = col.push(text(pr.bio.clone()).size(13).color(p.text()));
+                col = col.push(text(pr.bio.clone()).size(ui::T_UI).color(p.text()));
             }
             if !pr.roles.is_empty() {
                 let mut roles = row![].spacing(6);
@@ -349,7 +349,7 @@ pub(crate) fn card<'a>(
                     iced::widget::text_input("Click to add a note", &session.card_note).style(ui::input_style(p, l))
                         .on_input(|t| Message::People(Msg::Note(t)))
                         .on_submit(Message::People(Msg::NoteSave))
-                        .size(13),
+                        .size(ui::T_UI),
                 ].spacing(4));
             }
             let person = Person::Integration { network, id: who.to_owned(), name: pr.name.clone() };

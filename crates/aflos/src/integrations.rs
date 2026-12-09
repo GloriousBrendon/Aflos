@@ -1048,7 +1048,7 @@ pub(crate) fn rail_tiles<'a>(
                     .into(),
                 None => ui::mono_bold(
                     crate::initials(&section.name),
-                    13.0,
+                    ui::T_UI,
                     if active { color } else { p.text() },
                 )
                 .into(),

@@ -275,7 +275,7 @@ fn flat<'a>(
 /// "Advanced: plugins", collapsed until opened.
 pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette, l: &theme::Layout) -> Element<'a, Message> {
     let fx = &mesh.fx;
-    let head = button(ui::icon_text(ui::chevron(fx.open), "Advanced: plugins (VST3, CLAP)", 13.0, p.text()))
+    let head = button(ui::icon_text(ui::chevron(fx.open), "Advanced: plugins (VST3, CLAP)", ui::T_UI, p.text()))
     .on_press(to(Msg::Toggle))
     .padding([4, 0])
     .style(flat_button_style(p, l));
@@ -325,7 +325,7 @@ pub(crate) fn view<'a>(mesh: &'a mesh_ui::Mesh, p: &'a theme::Palette, l: &theme
         let editable = running && state == "on" && plugin.on;
         let mut r = row![
             text(format!("{}. {}", i + 1, plugin.name))
-                .size(13)
+                .size(ui::T_UI)
                 .width(Length::Fill),
             text(plugin.format.to_uppercase())
                 .size(11)

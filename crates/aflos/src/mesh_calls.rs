@@ -399,12 +399,12 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
     if call.state == "ringing" {
         controls = controls
             .push(
-                ui::primary_button(text("Accept").size(13), None, p, l)
+                ui::primary_button(text("Accept").size(ui::T_UI), None, p, l)
                     .on_press(act(Msg::Answer))
                     .padding(8),
             )
             .push(
-                ui::danger_button(text("Decline").size(13), None, p, l)
+                ui::danger_button(text("Decline").size(ui::T_UI), None, p, l)
                     .on_press(act(Msg::Hangup))
                     .padding(8),
             );
@@ -482,7 +482,7 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
             ui::mono_bold(Network::Mesh.tag(), 12.0, net_color(Network::Mesh, p)),
             text(title).size(ui::T_LG).color(p.text_bright()),
             text(status)
-                .size(13)
+                .size(ui::T_UI)
                 .color(p.text_muted())
                 .width(Length::Fill),
             controls,

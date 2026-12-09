@@ -14,6 +14,8 @@ use crate::theme::{Layout, Palette, alpha, mix};
 pub const T_XS: f32 = 10.0;
 pub const T_SM: f32 = 11.0;
 pub const T_MD: f32 = 12.0;
+/// Controls, labels and secondary lines.
+pub const T_UI: f32 = 13.0;
 pub const T_BODY: f32 = 14.0;
 pub const T_LG: f32 = 15.0;
 pub const T_XL: f32 = 18.0;

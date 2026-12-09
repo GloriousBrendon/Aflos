@@ -174,7 +174,7 @@ pub(crate) fn section_pane<'a>(
                 .on_input(|s| Message::Integrations(Act::JoinLink(s)))
                 .on_submit(Message::Integrations(Act::Join(network)))
                 .padding([8, 10])
-                .size(13),
+                .size(ui::T_UI),
         );
     }
     column![
@@ -289,11 +289,11 @@ pub(crate) fn friends<'a>(f: &'a Friends, session: &'a Session, state: &'a App, 
     let mut tabs = row![ui::sans(format!("{} friends", network.spec().name), ui::T_LG, Weight::Semibold, p.text_bright())].spacing(6).align_y(iced::Alignment::Center);
     for (tab, label) in [(FriendTab::Online, "Online".to_string()), (FriendTab::All, "All".to_string()), (FriendTab::Pending, format!("Pending ({pending})")), (FriendTab::Blocked, "Blocked".to_string())] {
         let color = if f.tab == tab { p.text_bright() } else { p.text_muted() };
-        tabs = tabs.push(iced::widget::button(iced::widget::text(label).size(13).color(color)).on_press(Message::IntFriendsTab(tab)).padding([4, 10]).style(crate::flat_button_style(p, l)));
+        tabs = tabs.push(iced::widget::button(iced::widget::text(label).size(ui::T_UI).color(color)).on_press(Message::IntFriendsTab(tab)).padding([4, 10]).style(crate::flat_button_style(p, l)));
     }
     let add = row![
-        text_input("Add a friend by their username", &f.add).style(ui::input_style(p, l)).on_input(Message::IntFriendName).on_submit(Message::IntFriendAct(f.add.clone(), FriendAct::Add)).size(13).padding([6, 10]),
-        ui::primary_button(ui::sans("Send request", 13.0, Weight::Semibold, p.accent_text()), (!f.add.trim().is_empty()).then(|| Message::IntFriendAct(f.add.clone(), FriendAct::Add)), p, l),
+        text_input("Add a friend by their username", &f.add).style(ui::input_style(p, l)).on_input(Message::IntFriendName).on_submit(Message::IntFriendAct(f.add.clone(), FriendAct::Add)).size(ui::T_UI).padding([6, 10]),
+        ui::primary_button(ui::sans("Send request", ui::T_UI, Weight::Semibold, p.accent_text()), (!f.add.trim().is_empty()).then(|| Message::IntFriendAct(f.add.clone(), FriendAct::Add)), p, l),
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center);
@@ -459,8 +459,8 @@ pub(crate) fn pins<'a>(s: &'a Pins, p: &'a theme::Palette, l: &theme::Layout) ->
         list = list.push(
             iced::widget::container(
                 column![
-                    row![ui::sans(m.author.clone(), 13.0, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted()).width(Length::Fill), unpin].spacing(6).align_y(iced::Alignment::Center),
-                    iced::widget::text(body).size(13).color(p.text()),
+                    row![ui::sans(m.author.clone(), ui::T_UI, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted()).width(Length::Fill), unpin].spacing(6).align_y(iced::Alignment::Center),
+                    iced::widget::text(body).size(ui::T_UI).color(p.text()),
                 ]
                 .spacing(2),
             )
@@ -496,7 +496,7 @@ pub(crate) fn search<'a>(s: &'a Search, p: &'a theme::Palette, l: &theme::Layout
             ui::icon_button(ui::Icon::Close, Some(Message::SearchClose), false, p, l),
         ]
         .align_y(iced::Alignment::Center),
-        text_input("Search messages", &s.query).style(ui::input_style(p, l)).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(13).padding([5, 8]),
+        text_input("Search messages", &s.query).style(ui::input_style(p, l)).id(iced::widget::Id::new(SEARCH_INPUT)).on_input(Message::SearchQuery).on_submit(Message::SearchRun).size(ui::T_UI).padding([5, 8]),
     ]
     .spacing(6);
     // An Aflos chat is searched on this device alone (SPEC-search SR2, SR4).
@@ -515,9 +515,9 @@ pub(crate) fn search<'a>(s: &'a Search, p: &'a theme::Palette, l: &theme::Layout
         let when = chrono::DateTime::from_timestamp_millis(m.at_ms as i64).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         let excerpt: String = m.text.chars().take(240).collect();
         let line = column![
-            row![ui::sans(m.author.clone(), 13.0, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted())].spacing(6).align_y(iced::Alignment::Center),
+            row![ui::sans(m.author.clone(), ui::T_UI, Weight::Semibold, p.text_bright()), ui::mono(when, 10.0, p.text_muted())].spacing(6).align_y(iced::Alignment::Center),
             ui::mono(hit.chat_name.clone(), 10.0, p.text_muted()),
-            iced::widget::text(excerpt).size(13).color(p.text()),
+            iced::widget::text(excerpt).size(ui::T_UI).color(p.text()),
         ]
         .spacing(2);
         let chat = WebChat { network: s.network, id: hit.chat.clone(), name: hit.chat_name.clone(), dm: false };
@@ -559,9 +559,9 @@ pub(crate) fn threads<'a>(t: &'a Threads, session: &'a Session, p: &'a theme::Pa
     } else {
         let ready = !t.name.trim().is_empty() && !(t.forum && t.text.trim().is_empty());
         list = list
-            .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).style(ui::input_style(p, l)).on_input(Message::ThreadName).size(13).padding([5, 8]))
-            .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).style(ui::input_style(p, l)).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(13).padding([5, 8]))
-            .push(ui::primary_button(ui::sans("Start", 13.0, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
+            .push(text_input(if t.forum { "New post's title" } else { "New thread's name" }, &t.name).style(ui::input_style(p, l)).on_input(Message::ThreadName).size(ui::T_UI).padding([5, 8]))
+            .push(text_input(if t.forum { "Its first message" } else { "First message (optional)" }, &t.text).style(ui::input_style(p, l)).on_input(Message::ThreadText).on_submit_maybe(ready.then_some(Message::ThreadCreate)).size(ui::T_UI).padding([5, 8]))
+            .push(ui::primary_button(ui::sans("Start", ui::T_UI, Weight::Semibold, p.accent_text()), ready.then_some(Message::ThreadCreate), p, l));
     }
     if !t.loaded {
         list = list.push(ui::mono("loading…", 11.0, p.text_muted()));
@@ -571,7 +571,7 @@ pub(crate) fn threads<'a>(t: &'a Threads, session: &'a Session, p: &'a theme::Pa
     let open = session.web_chat.as_ref().map(|c| c.id.as_str());
     for th in &t.list {
         let color = if th.archived { p.text_muted() } else { p.text_bright() };
-        let mut line = column![ui::sans(th.name.clone(), 13.0, Weight::Normal, color)];
+        let mut line = column![ui::sans(th.name.clone(), ui::T_UI, Weight::Normal, color)];
         let detail = if th.archived { format!("archived · {}", th.detail) } else { th.detail.clone() };
         if !detail.is_empty() {
             line = line.push(ui::mono(detail, 10.0, p.text_muted()));
@@ -613,7 +613,8 @@ pub(crate) fn members<'a>(
             } => {
                 let dot = match status.as_deref() {
                     Some("online") => p.success(),
-                    Some("idle" | "dnd") => p.warning(),
+                    Some("idle") => p.warning(),
+                    Some("dnd") => p.danger(),
                     _ => p.text_muted(),
                 };
                 let url = avatar
@@ -628,7 +629,7 @@ pub(crate) fn members<'a>(
                         p,
                         None
                     ),
-                    ui::sans(name.clone(), 13.0, Weight::Normal, p.text()).width(Length::Fill),
+                    ui::sans(name.clone(), ui::T_UI, Weight::Normal, p.text()).width(Length::Fill),
                     ui::swatch(dot, 8.0, 8.0, 4.0),
                 ]
                 .spacing(8)
