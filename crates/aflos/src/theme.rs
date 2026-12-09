@@ -255,14 +255,19 @@ impl Layout {
     /// Reads `general { gaps_in gaps_out border_size }` and
     /// `decoration { rounding }`, following `source = …` includes.
     pub fn from_hyprland(path: &Path) -> Self {
-        let mut layout = Layout::default();
-        let mut seen = Vec::new();
-        read_hyprland(path, &mut layout, &mut seen);
-        layout
+        read_rice(path).0
     }
 }
 
-fn read_hyprland(path: &Path, layout: &mut Layout, seen: &mut Vec<PathBuf>) {
+/// hyprland.conf's layout and `animations {}`, following includes. No
+/// motion conf when the file isn't there.
+pub fn read_rice(path: &Path) -> (Layout, Option<crate::motion::Conf>) {
+    let (mut layout, mut motion) = (Layout::default(), crate::motion::Conf::default());
+    read_hyprland(path, &mut layout, &mut motion, &mut Vec::new());
+    (layout, path.is_file().then_some(motion))
+}
+
+fn read_hyprland(path: &Path, layout: &mut Layout, motion: &mut crate::motion::Conf, seen: &mut Vec<PathBuf>) {
     // Guards against include cycles.
     if seen.iter().any(|p| p == path) {
         return;
@@ -272,16 +277,17 @@ fn read_hyprland(path: &Path, layout: &mut Layout, seen: &mut Vec<PathBuf>) {
         return;
     };
     let mut sources = Vec::new();
-    apply_hyprland(&src, layout, &mut sources);
+    apply_hyprland(&src, layout, motion, &mut sources);
     for source in sources {
-        read_hyprland(&source, layout, seen);
+        read_hyprland(&source, layout, motion, seen);
     }
 }
 
-/// Applies one hyprland.conf's layout keys; collects its `source` includes.
+/// Applies one hyprland.conf's layout and `animations` keys; collects its
+/// `source` includes.
 /// Both block (`general { gaps_in = 4 }`) and path (`general:gaps_in = 4`)
 /// syntax work. ponytail: globs in `source` aren't expanded.
-fn apply_hyprland(src: &str, layout: &mut Layout, sources: &mut Vec<PathBuf>) {
+fn apply_hyprland(src: &str, layout: &mut Layout, motion: &mut crate::motion::Conf, sources: &mut Vec<PathBuf>) {
     let mut blocks: Vec<String> = Vec::new();
     for line in src.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -302,6 +308,9 @@ fn apply_hyprland(src: &str, layout: &mut Layout, sources: &mut Vec<PathBuf>) {
             continue;
         }
         let path = blocks.iter().map(String::as_str).chain([key]).collect::<Vec<_>>().join(":");
+        if motion.read(&path, value) {
+            continue;
+        }
         // Gaps may be CSS-style ("5 10 5 10"); the first number is enough here.
         let Some(number) = value
             .split([' ', ','])
@@ -562,6 +571,17 @@ pub struct Extras {
     pub bubble_theirs: BubbleColor,
     /// The bubbles' opacity, in percent.
     pub bubble_opacity: u8,
+    /// Hyprland-style motion. Off renders every animation at its end state.
+    pub motion: bool,
+    /// Percent of each animation's duration: 50 = twice as fast. 25..=200.
+    pub motion_speed: u8,
+    /// Take curves and speeds from hyprland.conf's `animations {}` when present.
+    pub motion_from_hyprland: bool,
+    /// Per-group switches, as in Hyprland's leaves.
+    pub motion_windows: bool,
+    pub motion_workspaces: bool,
+    pub motion_border: bool,
+    pub motion_fade: bool,
 }
 
 impl Default for Extras {
@@ -576,8 +596,45 @@ impl Default for Extras {
             bubble_mine: BubbleColor::Theme,
             bubble_theirs: BubbleColor::Theme,
             bubble_opacity: 85,
+            motion: os_motion(),
+            motion_speed: 100,
+            motion_from_hyprland: true,
+            motion_windows: true,
+            motion_workspaces: true,
+            motion_border: true,
+            motion_fade: true,
         }
     }
+}
+
+impl Extras {
+    /// The motion switches, for `motion::Motion::resolve`.
+    pub fn motion(&self) -> crate::motion::Switches {
+        crate::motion::Switches {
+            on: self.motion,
+            speed: self.motion_speed,
+            follow: self.motion_from_hyprland,
+            windows: self.motion_windows,
+            workspaces: self.motion_workspaces,
+            border: self.motion_border,
+            fade: self.motion_fade,
+        }
+    }
+}
+
+/// Whether the desktop animates windows: Windows' "Animation effects"
+/// setting. Only a config with no `motion` key yet takes it.
+fn os_motion() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+        let mut on: i32 = 1;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to `on`.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        ok == 0 || on != 0
+    }
+    #[cfg(not(windows))]
+    true
 }
 
 impl Density {
@@ -634,7 +691,14 @@ pub fn export_toml(choice: &str, palette: &Palette, layout: &Layout, from_hyprla
          bubbles           = {}\n\
          bubble_mine       = \"{}\"\n\
          bubble_theirs     = \"{}\"\n\
-         bubble_opacity    = {}\n",
+         bubble_opacity    = {}\n\
+         motion            = {}\n\
+         motion_speed      = {}\n\
+         motion_from_hyprland = {}\n\
+         motion_windows    = {}\n\
+         motion_workspaces = {}\n\
+         motion_border     = {}\n\
+         motion_fade       = {}\n",
         palette.background,
         palette.surface,
         palette.surface_alt,
@@ -654,6 +718,13 @@ pub fn export_toml(choice: &str, palette: &Palette, layout: &Layout, from_hyprla
         extras.bubble_mine.label(),
         extras.bubble_theirs.label(),
         extras.bubble_opacity,
+        extras.motion,
+        extras.motion_speed,
+        extras.motion_from_hyprland,
+        extras.motion_windows,
+        extras.motion_workspaces,
+        extras.motion_border,
+        extras.motion_fade,
     )
 }
 
@@ -1037,12 +1108,62 @@ mod tests {
         let src = "source = ~/inc.conf\n# general { gaps_in = 99 }\ngeneral {\n  gaps_in = 5\n  gaps_out = 20 10 20 10\n  border_size = 3 # thick\n  snap {\n    gaps_in = 77\n  }\n}\ndecoration {\n  rounding = 12\n  blur {\n    size = 4\n  }\n}\ngeneral:border_size = 1\n";
         let mut layout = Layout::default();
         let mut sources = Vec::new();
-        apply_hyprland(src, &mut layout, &mut sources);
+        apply_hyprland(src, &mut layout, &mut crate::motion::Conf::default(), &mut sources);
         assert_eq!(
             layout,
             Layout { gaps_in: 5.0, gaps_out: 20.0, border_size: 1.0, rounding: 12.0 }
         );
         assert_eq!(sources, vec![dirs::home_dir().unwrap_or_default().join("inc.conf")]);
+    }
+
+    /// hyprland.conf's `animations {}`, through the real parser.
+    fn motion_conf(src: &str) -> crate::motion::Conf {
+        let mut conf = crate::motion::Conf::default();
+        apply_hyprland(src, &mut Layout::default(), &mut conf, &mut Vec::new());
+        conf
+    }
+
+    const ALL: crate::motion::Switches =
+        crate::motion::Switches { on: true, speed: 100, follow: true, windows: true, workspaces: true, border: true, fade: true };
+
+    #[test]
+    fn an_overshoot_bezier_goes_past_one() {
+        let c = motion_conf("animations {\nbezier = myBezier, 0.05, 0.9, 0.1, 1.05\nanimation = windows, 1, 7, myBezier\n}");
+        let m = crate::motion::Motion::resolve(Some(&c), ALL);
+        assert_eq!(m.windows_in.curve, crate::motion::Curve::new(0.05, 0.9, 0.1, 1.05));
+        assert!((0..20).any(|i| m.windows_in.curve.ease(i as f32 / 20.0) > 1.0));
+    }
+
+    #[test]
+    fn stock_config_maps_and_clamps() {
+        let c = motion_conf(
+            "animations {\nenabled = yes\nbezier = myBezier, 0.05, 0.9, 0.1, 1.05\nanimation = windows, 1, 7, myBezier\nanimation = windowsOut, 1, 7, default, popin 80%\nanimation = border, 1, 10, default\nanimation = fade, 1, 7, default\nanimation = workspaces, 1, 6, default\n}",
+        );
+        let m = crate::motion::Motion::resolve(Some(&c), ALL);
+        assert_eq!(m.windows_in.ms, 450, "700 ms clamps to 450");
+        assert_eq!(m.windows_out.popin, 0.8);
+        assert_eq!(m.border.curve, crate::motion::Curve::HYPRLAND);
+        assert_eq!(m.layers, crate::motion::Motion::default().layers, "unset leaves keep the defaults");
+        let half = crate::motion::Motion::resolve(Some(&c), crate::motion::Switches { speed: 50, ..ALL });
+        assert_eq!(half.windows_in.ms, 225);
+    }
+
+    #[test]
+    fn enabled_zero_turns_it_off_while_followed() {
+        let c = motion_conf("animations {\nenabled = 0\n}");
+        assert!(!crate::motion::Motion::resolve(Some(&c), ALL).windows_in.on);
+        assert!(crate::motion::Motion::resolve(Some(&c), crate::motion::Switches { follow: false, ..ALL }).windows_in.on, "not followed: Aflos decides");
+        assert!(!crate::motion::Motion::resolve(None, crate::motion::Switches { on: false, ..ALL }).fade.on);
+        assert!(!crate::motion::Motion::resolve(None, crate::motion::Switches { border: false, ..ALL }).border.on);
+    }
+
+    #[test]
+    fn leaves_inherit_from_their_parent() {
+        let c = motion_conf("animations {\nanimation = global, 1, 3, default\nanimation = windows, 0, 2, default\nanimation = windowsIn, 1, 0.5, linear\n}");
+        let m = crate::motion::Motion::resolve(Some(&c), ALL);
+        assert!(m.windows_in.on && m.windows_in.ms == 80 && m.windows_in.curve == crate::motion::Curve::LINEAR);
+        assert!(!m.windows_out.on, "windowsOut takes windows' off");
+        assert_eq!(m.workspaces.ms, 300, "workspaces takes global's 3 ds");
     }
 
     #[test]
