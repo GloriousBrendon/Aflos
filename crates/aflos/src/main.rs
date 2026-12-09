@@ -5720,7 +5720,7 @@ fn channel_pane<'a>(
         return mesh_spaces::pane(
             session,
             &state.mesh,
-            user_panel(session, integrations::calls::in_voice(state), p, l),
+            user_panel(session, integrations::calls::in_voice(state), None, p, l),
             p,
             l,
         );
@@ -5862,7 +5862,7 @@ fn channel_pane<'a>(
         ui::hline(p),
         scrollable(list).height(Length::Fill),
         ui::hline(p),
-        user_panel(session, integrations::calls::in_voice(state), p, l),
+        user_panel(session, integrations::calls::in_voice(state), None, p, l),
     ]
     .into()
 }
@@ -5950,18 +5950,23 @@ fn channel_row<'a>(
 }
 
 /// The user panel pinned under the channel list: you, mic, deafen, settings
-/// (and hang up while in a call).
+/// (and hang up while in a call). `own`: under an integration's chats, you
+/// there (its network, your name and picture), not your Aflos or Matrix self.
 fn user_panel<'a>(
     session: &'a Session,
     voice: Option<(Network, &aflos_integration::Voice)>,
+    own: Option<(Network, &'a str, Option<&'a iced::widget::image::Handle>)>,
     p: &theme::Palette,
     l: &theme::Layout,
 ) -> Element<'a, Message> {
-    let (name, mxid) = session
-        .my_profile
-        .as_ref()
-        .map(|me| (me.display_name.clone(), me.user_id.to_string()))
-        .unwrap_or_else(|| (session.mesh_name.clone().unwrap_or_else(|| "…".to_string()), String::new()));
+    let (name, mxid) = match own {
+        Some((network, name, _)) => (name.to_owned(), network.tag().to_owned()),
+        None => session
+            .my_profile
+            .as_ref()
+            .map(|me| (me.display_name.clone(), me.user_id.to_string()))
+            .unwrap_or_else(|| (session.mesh_name.clone().unwrap_or_else(|| "…".to_string()), String::new())),
+    };
     // In an integration's voice room, the buttons drive that; otherwise Matrix calls.
     let (muted, deafened) = match voice {
         Some((_, v)) => (v.muted, v.deafened),
@@ -6009,12 +6014,15 @@ fn user_panel<'a>(
     let me = row![
         ui::avatar(
             &name,
-            // The picture you published in Aflos, else your Matrix one.
-            session
-                .mesh_id
-                .as_ref()
-                .and_then(|id| web_picture(session, Some(&profile_ui::avatar_key(id))))
-                .or_else(|| picture(session, session.my_profile.as_ref().and_then(|me| me.avatar.as_ref()))),
+            // Yours there, else the picture you published in Aflos, else your Matrix one.
+            match own {
+                Some((_, _, picture)) => picture,
+                None => session
+                    .mesh_id
+                    .as_ref()
+                    .and_then(|id| web_picture(session, Some(&profile_ui::avatar_key(id))))
+                    .or_else(|| picture(session, session.my_profile.as_ref().and_then(|me| me.avatar.as_ref()))),
+            },
             34.0,
             p.accent(),
             p,

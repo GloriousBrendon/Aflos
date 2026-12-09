@@ -256,6 +256,8 @@ fn every_event() -> Vec<Event> {
         }),
         Event::Chats(Chats {
             me: s("u0"),
+            me_name: Some(s("Me")),
+            me_avatar: Some(s("av:u0")),
             sections: vec![
                 Section {
                     id: s("direct"),

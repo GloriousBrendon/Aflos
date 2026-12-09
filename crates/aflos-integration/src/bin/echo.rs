@@ -245,6 +245,8 @@ impl Echo {
         let last = self.messages.last();
         send(&Event::Chats(Chats {
             me: "me".into(),
+            me_name: Some("Echo".into()),
+            me_avatar: None,
             sections: vec![Section {
                 id: "direct".into(),
                 name: "Direct".into(),

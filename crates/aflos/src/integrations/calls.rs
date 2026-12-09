@@ -52,7 +52,9 @@ pub(crate) fn choice(s: &aflos_integration::Source) -> ShareChoice {
     ShareChoice {
         id: s.id.clone(),
         name: s.name.clone(),
-        screen: true,
+        // aflos-media's ids say which: `screen:…`, `window:…` (Linux's
+        // one `portal` choice opens the desktop's own picker).
+        screen: !s.id.starts_with("window:"),
         thumbnail: jpeg.map(iced::widget::image::Handle::from_bytes),
     }
 }

@@ -23,6 +23,8 @@ fn chats() -> Chats {
     };
     Chats {
         me: "me".into(),
+        me_name: None,
+        me_avatar: None,
         sections: vec![
             Section {
                 id: "direct".into(),
