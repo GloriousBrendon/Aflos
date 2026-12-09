@@ -267,6 +267,12 @@ pub fn read_rice(path: &Path) -> (Layout, Option<crate::motion::Conf>) {
     (layout, path.is_file().then_some(motion))
 }
 
+/// hyprland.conf's `animations {}`, only while Hyprland is running: on any
+/// other desktop (or Windows) a leftover file mustn't turn motion off.
+pub fn hyprland_motion() -> Option<crate::motion::Conf> {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").and_then(|_| read_rice(&hyprland_conf_path()).1)
+}
+
 fn read_hyprland(path: &Path, layout: &mut Layout, motion: &mut crate::motion::Conf, seen: &mut Vec<PathBuf>) {
     // Guards against include cycles.
     if seen.iter().any(|p| p == path) {

@@ -1748,7 +1748,7 @@ fn boot() -> (App, Task<Message>) {
         iced_theme,
         layout: theme::layout_for_config(&config_path()),
         layout_from_hyprland: config.layout_from_hyprland.unwrap_or(true),
-        motion_conf: theme::read_rice(&theme::hyprland_conf_path()).1,
+        motion_conf: theme::hyprland_motion(),
         motion: motion::Motion::default(),
         now: std::time::Instant::now(),
         motion_until: None,
@@ -4685,7 +4685,7 @@ fn reload_theme(state: &mut App) {
     state.iced_theme = state.palette.to_iced_theme();
     titlebar::paint(&state.palette);
     state.layout = theme::layout_for_config(&config_path());
-    state.motion_conf = theme::read_rice(&theme::hyprland_conf_path()).1;
+    state.motion_conf = theme::hyprland_motion();
     refresh_motion(state);
     state.layout_from_hyprland = theme::load_config(&config_path())
         .layout_from_hyprland
@@ -9018,7 +9018,7 @@ fn motion_rows<'a>(state: &'a App, p: &'a theme::Palette, l: &theme::Layout) -> 
     let follow_sub = if state.motion_conf.is_some() {
         "Use your animations {} curves and speeds"
     } else {
-        "No hyprland.conf found: the Aflos timings are used"
+        "Not running Hyprland: the Aflos timings are used"
     };
     let follow = (on && state.motion_conf.is_some()).then_some(Message::ToggleExtra(Extra::MotionFollow));
     let speed = slider(25.0..=200.0, f32::from(x.motion_speed), |v| Message::MotionSpeed(v.round() as u8))
