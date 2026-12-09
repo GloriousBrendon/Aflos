@@ -277,37 +277,10 @@ fn name_of(state: &App, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// A dialog card over everything, on a dimmed backdrop.
+/// A dialog over everything that must be answered: no ✕, and a scrim
+/// click does nothing.
 fn dialog<'a>(state: &'a App, body: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
-    let l = &state.layout;
-    let p = &state.palette;
-    let (fill, edge, scrim) = (
-        p.surface(),
-        p.border_ctrl(),
-        crate::theme::alpha(p.background(), 0.7),
-    );
-    // Opaque: nothing under the scrim takes clicks, hover or the wheel.
-    iced::widget::opaque(container(
-        container(body.spacing(14))
-            .padding(22)
-            .max_width(480)
-            .style({
-                let radius = l.rounding;
-                move |_| container::Style {
-                    background: Some(fill.into()),
-                    border: iced::border::rounded(radius).color(edge).width(1),
-                    ..container::Style::default()
-                }
-            }),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(scrim.into()),
-        ..container::Style::default()
-    }))
+    ui::modal(body.spacing(14), crate::theme::MODAL_SM, ui::Place::Center, None, false, &state.palette, &state.layout)
 }
 
 /// After a crash while handling one (spec T8): remove it, turn it off, or

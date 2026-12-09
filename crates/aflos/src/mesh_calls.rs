@@ -327,7 +327,7 @@ pub(crate) fn event(state: &mut App, call: mesh::Call) -> Task<Message> {
             call.outcome.as_deref().and_then(ended_note),
             &mut state.screen,
         ) {
-            session.status = Some(note.to_string());
+            session.toast(crate::ToastKind::Info, note.to_string());
         }
     } else {
         if call.state == "ringing" && !was_ringing {
@@ -420,39 +420,49 @@ pub(crate) fn bar(state: &App) -> Option<Element<'_, Message>> {
             ui::Icon::Headphones
         };
         controls = controls
-            .push(ui::icon_button(mic, Some(act(Msg::Mute)), call.muted, p, l))
-            .push(ui::icon_button(
+            .push(ui::icon_button_tip(mic, Some(act(Msg::Mute)), call.muted, if call.muted { "Unmute" } else { "Mute" }, iced::widget::tooltip::Position::Top, p, l))
+            .push(ui::icon_button_tip(
                 ears,
                 Some(act(Msg::Deafen)),
                 call.deafened,
+                if call.deafened { "Undeafen" } else { "Deafen" },
+                iced::widget::tooltip::Position::Top,
                 p,
                 l,
             ))
-            .push(ui::icon_button(
+            .push(ui::icon_button_tip(
                 if call.camera { ui::Icon::Video } else { ui::Icon::VideoOff },
                 Some(act(Msg::Camera)),
                 !call.camera,
+                if !call.camera { "Turn your camera on" } else { "Turn your camera off" },
+                iced::widget::tooltip::Position::Top,
                 p,
                 l,
             ))
-            .push(ui::icon_button(
+            .push(ui::icon_button_tip(
                 if call.screen { ui::Icon::ScreenShare } else { ui::Icon::ScreenShareOff },
                 Some(act(Msg::Screen)),
                 !call.screen,
+                if !call.screen { "Share your screen" } else { "Stop sharing" },
+                iced::widget::tooltip::Position::Top,
                 p,
                 l,
             ))
-            .push(ui::icon_button(
+            .push(ui::icon_button_tip(
                 ui::Icon::Voice,
                 Some(act(Msg::Board)),
                 state.mesh.board_open,
+                "Soundboard",
+                iced::widget::tooltip::Position::Top,
                 p,
                 l,
             ))
-            .push(ui::icon_button(
+            .push(ui::icon_button_tip(
                 ui::Icon::PhoneOff,
                 Some(act(Msg::Hangup)),
                 true,
+                "Hang up",
+                iced::widget::tooltip::Position::Top,
                 p,
                 l,
             ));

@@ -6,7 +6,7 @@ use crate::{App, Message, data_dir, theme, ui};
 use aflos_core::Network;
 use aflos_integration::host::{self, Report, Spec};
 use aflos_integration::{Chats, Cmd, Event, Hello, HelloBack, PROTOCOL, SignIn, State};
-use iced::widget::{column, container, text, tooltip};
+use iced::widget::column;
 use iced::{Element, Subscription, Task};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -757,9 +757,11 @@ pub(crate) fn act(state: &mut App, act: Act) -> Task<Message> {
                 .entry(id.clone())
                 .or_insert_with_key(|id| load_settings(&dir(id)));
             map.insert(key.clone(), value.clone());
-            if let Err(e) = save_settings(&dir(&id), map) {
+            let saved = save_settings(&dir(&id), map);
+            if let Err(e) = &saved {
                 tracing::warn!("saving {id}'s settings: {e}");
             }
+            crate::saved(saved.is_ok());
             if let Some(network) = all.live.get(&id).and_then(|l| l.network) {
                 all.send(network, Cmd::Setting { key, value });
             }
@@ -997,12 +999,7 @@ pub(crate) fn rail_tiles<'a>(
             l,
         );
         return vec![
-            tooltip(
-                tile,
-                container(text(why).size(12).color(p.text())).padding([4, 8]),
-                tooltip::Position::Right,
-            )
-            .into(),
+            ui::tip(tile, why, iced::widget::tooltip::Position::Right, p, l),
         ];
     }
     // Join a server by its invite, first under its logo.
@@ -1011,7 +1008,7 @@ pub(crate) fn rail_tiles<'a>(
         .as_ref()
         .is_some_and(|h| h.supports.actions.contains(&aflos_integration::Action::JoinByLink));
     let join = joins.then(|| {
-        tooltip(
+        ui::tip(
             crate::rail_tile(
                 ui::icon(ui::Icon::Plus, 18.0, color),
                 false,
@@ -1019,10 +1016,11 @@ pub(crate) fn rail_tiles<'a>(
                 p,
                 l,
             ),
-            container(text(format!("Join a {name} server")).size(12).color(p.text())).padding([4, 8]),
-            tooltip::Position::Right,
+            format!("Join a {name} server"),
+            iced::widget::tooltip::Position::Right,
+            p,
+            l,
         )
-        .into()
     });
     join.into_iter().chain(live.chats
         .sections
@@ -1062,12 +1060,7 @@ pub(crate) fn rail_tiles<'a>(
                 p,
                 l,
             );
-            tooltip(
-                column![crate::rail_badge(tile, unread, p)].align_x(iced::Alignment::Center),
-                container(text(section.name.clone()).size(12).color(p.text())).padding([4, 8]),
-                tooltip::Position::Right,
-            )
-            .into()
+            ui::tip(column![crate::rail_badge(tile, unread, p)].align_x(iced::Alignment::Center), section.name.clone(), iced::widget::tooltip::Position::Right, p, l)
         }))
         .collect()
 }

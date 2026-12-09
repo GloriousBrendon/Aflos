@@ -1202,8 +1202,7 @@ pub(crate) fn page<'a>(session: &'a Session, state: &'a App) -> Option<Element<'
         .padding(12)
         .into();
     Some(match &pr.confirm {
-        // Opaque: the profile under the scrim takes no clicks, hover or wheel.
-        Some(url) => stack![shell, iced::widget::opaque(link_dialog(url, p, &state.layout))].into(),
+        Some(url) => stack![shell, link_dialog(url, p, &state.layout)].into(),
         None => shell,
     })
 }
@@ -1230,21 +1229,8 @@ fn link_dialog<'a>(url: &'a str, p: &theme::Palette, l: &theme::Layout) -> Eleme
         ]
         .spacing(8),
     ]
-    .spacing(12)
-    .padding(16);
-    container(iced::widget::opaque(
-        ui::pane(body, true, p, l, false).max_width(520),
-    ))
-    .center_x(Length::Fill)
-    .center_y(Length::Fill)
-    .style({
-        let scrim = theme::alpha(p.background(), 0.6);
-        move |_| container::Style {
-            background: Some(scrim.into()),
-            ..container::Style::default()
-        }
-    })
-    .into()
+    .spacing(12);
+    ui::modal(body, theme::MODAL_MD, ui::Place::Center, Some(to(Msg::LinkCancel)), true, p, l)
 }
 
 /// On a friend's profile: the Top 8 ask and answer, as things stand.

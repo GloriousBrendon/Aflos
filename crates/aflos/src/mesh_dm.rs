@@ -783,7 +783,7 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
                     }
                     Err(err) => {
                         session.player = None;
-                        session.status = Some(format!("Couldn't play that voice note: {err}"));
+                        session.toast(crate::ToastKind::Error, format!("Couldn't play that voice note: {err}"));
                     }
                 }
             } else if matches!(session.images.get(&key), Some(None)) {
@@ -792,27 +792,26 @@ pub(crate) fn event(state: &mut App, event: mesh::Event) -> Task<Message> {
                     Ok(bytes) if fits(&bytes, FULL_MAX_SIDE) => show_image(&mut session.images, &mut session.animations, &key, bytes),
                     Ok(_) => {
                         session.images.remove(&key);
-                        session.lightbox = None;
-                        session.status = Some(match show_in_folder(path) {
+                        session.overlay.take_if(|o| matches!(o, crate::Overlay::Lightbox(..)));
+                        session.toast(crate::ToastKind::Warn, match show_in_folder(path) {
                             Ok(()) => "That picture is too big to show here, so it's shown in its folder.".to_string(),
                             Err(err) => format!("That picture is too big to show here, and its folder didn't open: {err}"),
                         });
                     }
                     Err(_) => {
                         session.images.remove(&key);
-                        session.status = Some("Couldn't read that picture.".to_string());
+                        session.toast(crate::ToastKind::Error, "Couldn't read that picture.");
                     }
                 }
             } else {
-                session.status = None;
                 match click_of(path) {
                     Ok((name, click)) => {
                         if let Err(err) = act(path, click) {
-                            session.status = Some(format!("Couldn't open that file: {err}"));
+                            session.toast(crate::ToastKind::Error, format!("Couldn't open that file: {err}"));
                         }
                         state.mesh.last_click = Some((name, click));
                     }
-                    Err(err) => session.status = Some(format!("Couldn't open that file: {err}")),
+                    Err(err) => session.toast(crate::ToastKind::Error, format!("Couldn't open that file: {err}")),
                 }
             }
         }
@@ -831,7 +830,7 @@ pub(crate) fn failed(state: &mut App, error: &mesh::Error) {
                 session.player = None;
             }
         }
-        session.status = Some(error.message.clone());
+        session.toast(crate::ToastKind::Error, error.message.clone());
     }
 }
 

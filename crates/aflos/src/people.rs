@@ -76,17 +76,16 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
     match msg {
         Msg::Open(who) => {
             // From a card's More… too: the card made way, or it hid the menu.
-            session.close_overlays();
-            session.person_menu = Some(who);
+            session.overlay = Some(crate::Overlay::PersonMenu(who));
             Task::none()
         }
         Msg::Do(then) => {
-            session.person_menu = None;
+            session.overlay.take_if(|o| matches!(o, crate::Overlay::PersonMenu(..)));
             Task::batch(then.into_iter().map(|m| super::update(state, m)).collect::<Vec<_>>())
         }
         Msg::Copy(text) => {
-            session.person_menu = None;
-            session.status = Some("Copied.".to_string());
+            session.overlay.take_if(|o| matches!(o, crate::Overlay::PersonMenu(..)));
+            session.toast(crate::ToastKind::Ok, "Copied.");
             iced::clipboard::write(text)
         }
         Msg::Volume { network, who, stream, percent } => {
@@ -104,26 +103,25 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::Card(Person::Mesh(id)) => {
-            session.person_menu = None;
+            session.overlay.take_if(|o| matches!(o, crate::Overlay::PersonMenu(..)));
             let friend = state.mesh.social.friends.iter().any(|f| f.id == id) || state.mesh.my_id().as_deref() == Some(id.as_str());
             match friend {
                 true => super::update(state, Message::Profile(crate::profile_ui::Msg::Open(id))),
                 false => {
-                    session.person_menu = Some(Person::Mesh(id));
+                    session.overlay = Some(crate::Overlay::PersonMenu(Person::Mesh(id)));
                     Task::none()
                 }
             }
         }
         Msg::Card(Person::Integration { network, id, name }) => {
-            session.person_menu = None;
+            session.overlay.take_if(|o| matches!(o, crate::Overlay::PersonMenu(..)));
             let can = state.integrations.by_network(network).and_then(|(_, l)| l.hello.as_ref()).is_some_and(|h| h.supports.actions.contains(&aflos_integration::Action::Profile));
             if !can {
-                session.person_menu = Some(Person::Integration { network, id, name });
+                session.overlay = Some(crate::Overlay::PersonMenu(Person::Integration { network, id, name }));
                 return Task::none();
             }
             let section = session.active_section.as_ref().filter(|(n, _)| *n == network).map(|(_, s)| s.clone());
-            session.close_overlays();
-            session.card = Some((network, id.clone()));
+            session.overlay = Some(crate::Overlay::Card(network, id.clone()));
             session.card_note.clear();
             state.integrations.send(network, aflos_integration::Cmd::Profile { who: id, section });
             Task::none()
@@ -133,13 +131,14 @@ pub(crate) fn update(state: &mut App, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::NoteSave => {
-            if let Some((network, who)) = session.card.clone() {
+            if let Some(crate::Overlay::Card(network, who)) = &session.overlay {
+                let (network, who) = (*network, who.clone());
                 let note = session.card_note.clone();
                 state.integrations.send(network, aflos_integration::Cmd::Note { who, note: note.clone() });
                 if let Some(p) = state.integrations.live_mut(network).and_then(|l| l.profile.as_mut()) {
                     p.note = Some(note);
                 }
-                session.status = Some("Note saved.".to_string());
+                session.toast(crate::ToastKind::Ok, "Note saved.");
             }
             Task::none()
         }
@@ -202,7 +201,6 @@ pub(crate) fn view<'a>(state: &'a App, who: &'a Person, p: &'a theme::Palette, l
                     ]
                     .spacing(2)
                     .width(Length::Fill),
-                    ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l),
                 ]
                 .spacing(10)
                 .align_y(iced::Alignment::Center),
@@ -257,7 +255,6 @@ pub(crate) fn view<'a>(state: &'a App, who: &'a Person, p: &'a theme::Palette, l
                     ]
                     .spacing(2)
                     .width(Length::Fill),
-                    ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l),
                 ]
                 .spacing(10)
                 .align_y(iced::Alignment::Center),
@@ -289,14 +286,7 @@ pub(crate) fn view<'a>(state: &'a App, who: &'a Person, p: &'a theme::Palette, l
             );
         }
     }
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(ui::pane(col.padding(16), true, p, l, false).max_width(380)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(move |_| container::Style { background: Some(scrim.into()), ..container::Style::default() })
-        .into()
+    ui::modal(col, theme::MODAL_SM, ui::Place::Center, Some(Message::Escape), true, p, l)
 }
 
 /// `#rrggbb` as a colour.
@@ -315,10 +305,9 @@ pub(crate) fn card<'a>(
     l: &theme::Layout,
 ) -> Element<'a, Message> {
     let profile = state.integrations.by_network(network).and_then(|(_, l)| l.profile.as_ref()).filter(|pr| pr.who == who);
-    let close = ui::icon_button(ui::Icon::Close, Some(Message::Escape), false, p, l);
     let mut col = column![].spacing(10);
     match profile {
-        None => col = col.push(row![ui::sans("Loading…", 14.0, Weight::Normal, p.text_muted()).width(Length::Fill), close]),
+        None => col = col.push(ui::sans("Loading…", 14.0, Weight::Normal, p.text_muted())),
         Some(pr) => {
             let pic = |key: &Option<String>| {
                 key.as_deref().and_then(|k| crate::web_picture(session, Some(&integrations::chats::url(network, aflos_integration::FetchForm::Original, k))))
@@ -328,7 +317,7 @@ pub(crate) fn card<'a>(
                 Some(h) => iced::widget::image(h.clone()).width(Length::Fill).height(110).content_fit(iced::ContentFit::Cover).into(),
                 None => container(Space::new()).width(Length::Fill).height(60).style(move |_| container::Style { background: Some(accent.into()), ..container::Style::default() }).into(),
             };
-            col = col.push(stack![banner, container(close).width(Length::Fill).align_x(iced::alignment::Horizontal::Right).padding(4)]);
+            col = col.push(banner);
             let mut names = column![ui::sans(pr.name.clone(), ui::T_XL, Weight::Semibold, p.text_bright())].spacing(2);
             let handle = [pr.username.as_str(), pr.pronouns.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             if !handle.is_empty() {
@@ -369,12 +358,5 @@ pub(crate) fn card<'a>(
             );
         }
     }
-    let scrim = theme::alpha(p.background(), 0.6);
-    container(iced::widget::opaque(ui::pane(scrollable(col.padding(16)), true, p, l, false).max_width(400).max_height(640)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(move |_| container::Style { background: Some(scrim.into()), ..container::Style::default() })
-        .into()
+    ui::modal(scrollable(col), theme::MODAL_SM, ui::Place::Center, Some(Message::Escape), true, p, l)
 }
