@@ -444,10 +444,110 @@ Other notes:
 4. **Friends must find each other with the relay down (from the automated
    run).** With the box's relay down, friends who restart never connect, even
    though mDNS finds them. The direct key isn't known until a relay is up (see
-   *Results*). T10 has to choose a fix, for example:
-   - keep friends' direct keys on disk, and accept that they go stale on
-     rotation (P4);
-   - advertise on the LAN a lookup that only friends can resolve;
-   - have the relay node do mDNS in LAN mode only.
+   *Results*).
 
-   Each one changes what P3 promises, so it belongs in SPEC-lan.
+   **Decided (2026-12-10): friends' direct keys are kept on disk, encrypted,
+   so mDNS can match them after a restart.** The other options were weighed
+   and set aside:
+   - A lookup on the LAN that only friends can resolve is a new protocol.
+   - mDNS on the relay node breaks P2: Space members on the same LAN who
+     aren't friends would get a direct path.
+
+   Licence (R6): this change and the rotation fix below are **generic AGPL
+   changes in Node**, not LAN code. mDNS and LAN mode stay in the Business
+   crate. The details:
+   - **The direct key stays the same across restarts, until it's 7 days
+     old.** `DirectCert::issue` (`mesh-identity/src/direct.rs`) derives it
+     from the device key and `issued_at`, which is kept in the
+     `direct-issued` file beside the identity. But `direct_issued` in
+     `helper.rs` drops a time that's 7 or more days old and makes a new key
+     at startup. That new key has never been told to a friend.
+   - **Keep friends' keys in the keystore, encrypted** like the rest of the
+     identity. Today they live only in memory (`nodes.rs` `Nodes::learn`,
+     the `directs` map). Each saved entry needs the friend's direct key and
+     cert, **and the direct node's relay URL** from the same `direct` frame.
+     `Known` holds a `MeshAddr`, and `MeshAddr::from_parts` won't build one
+     without a relay. At unlock, load only entries for **current friends and
+     your own devices**: filter the loaded keys the way
+     `Nodes::forget_all_but` does today.
+   - **Delete a friend's saved key on unfriend or block**, along with the
+     copy in memory (`forget_all_but`).
+   - **The rotation fix.** A replacement key must be live before the old one
+     is given up, in three places:
+     - **At startup**, `direct_issued` keeps using the saved key whatever its
+       age. Only a missing or unreadable `direct-issued` makes a new key at
+       startup (a first start, or a lost file).
+     - **When rotating**, `rotate_direct` writes the new time to
+       `direct-issued` only in `direct_started`, once the new node is live and
+       friends have been told. Today it writes the file *before* the new node
+       finds a relay.
+     - **A failed rotation isn't dropped.** Today, when the new node finds no
+       relay, `rotate_direct` closes it and forgets the rotation. A 7-day
+       rotation is tried again by `rotate_if_old` every 30 minutes, but one
+       for unfriend or block is never tried again. Instead, keep a "rotation
+       pending" marker on disk, beside `direct-issued`, and clear it in
+       `direct_started`. On `Back::Relay` (a relay reached, including the
+       first after a start), and so also after a restart, retry if the marker
+       is set.
+
+     The result: during an outage the current key carries on, friends' saved
+     keys stay valid, and the rotation happens as soon as a relay is back. In
+     Personal the current bug heals itself through the relay. On a LAN it
+     wouldn't.
+   - **So a direct key can outlive P4's 7 days** for as long as no relay is
+     reachable: on a LAN with the box's relay down, possibly for days.
+     SPEC-lan must accept that, as the price of friends finding each other
+     during an outage.
+   - **Dialling a friend with no home relay needs work beyond the saved
+     keys.** T11 traces the send path for DMs, files and calls. What's known
+     so far:
+     - The `online` checks at `helper.rs:909` and `:1003` only gate the
+       `netPingId` and `netPing` commands. They're not on the message path,
+       though they made the spike's reach check fail.
+     - `Nodes::pick` only uses the direct node once it already has a
+       connection. On the first attempt to a device it starts a direct dial
+       in the background, and sends that attempt over the relay node. With
+       no relay, that first send fails. Only a later retry finds the direct
+       connection, if one was made. T11 should wait briefly for the direct
+       dial when no relay is up, or retry at once when it connects.
+     - `known_last` needs a relay URL.
+   - P3 still holds: a friend's device keeping the key doesn't widen who
+     knows it, and the threat model already trusts friends' devices. P5
+     still holds while a rotation waits: the direct endpoint refuses
+     non-friends in the handshake, whatever key they hold.
+
+5. **Gap: an unfriended or blocked person can still recognise the old key
+   while a rotation waits.** With the rotation fix, a rotation after unfriend
+   or block (P4, P5) stays pending until a relay is up, across restarts if
+   need be. Until then the old direct key stays in use, and mDNS keeps
+   advertising it on the LAN. Someone unfriended or blocked can't connect
+   (they're refused in the handshake), but they can still see that the
+   device is present on the LAN and recognise it, for as long as the outage
+   lasts. SPEC-lan must either accept that or say how to prevent it, for
+   example by pausing mDNS advertising while a rotation is pending. Pausing
+   would also cut off the remaining friends on the LAN until the relay is
+   back.
+
+6. **The spec doesn't match the code on P3 and P4.** SPEC-connection-privacy
+   says the direct key travels in friends' encrypted address records (P3),
+   and that a friend offline across a rotation finds the new key in your
+   current record (P4). In the code, records carry no direct key. It's sent
+   only over a live connection, on the `direct` service (`social.rs`
+   `direct_heard`), and a returning friend learns the new key after
+   reconnecting through the relay endpoint. That is why it was lost on
+   restart. SPEC-lan, or a revision of SPEC-connection-privacy, must state
+   what the code does, or the code must be changed to match.
+
+7. **Multicast with no route: decided (2026-12-10), handled in T11, not by
+   the box.** On Linux, a host with no default route and no `224.0.0.0/4`
+   route can't send or join mDNS at all (the netns preflight). The box can't
+   fix that for everyone:
+   - T12's box is a `docker compose up` on the customer's own PC or NAS.
+   - Handing out routes is DHCP's job, which the office router normally does.
+   - Business customers may run their own seed and relay without the box.
+
+   T11 sends and joins mDNS on each interface instead (a socket option, no
+   route needed), and checks whether `swarm-discovery` already does. The case
+   is narrow: Windows has an on-link `224.0.0.0/4` route on every interface,
+   and an office router keeps handing out its default route when the internet
+   is down. `lan_spike.py` has the no-route preflight for T11's test.
