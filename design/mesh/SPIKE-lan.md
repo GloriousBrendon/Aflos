@@ -1,0 +1,314 @@
+# SPIKE-lan: two devices and a relay with the WAN unplugged (T9)
+
+**Status:** reading done; the by-hand test is still to run.
+**Task:** T9 in `design/TODO-1.0.md`, the first step towards LAN mode (T10 to T13).
+
+LAN mode is commercial (R6). The spike's code lives only on a **local** Node
+branch, `spike-lan` (one commit, 89fa805, on top of Node main ddd5811). It is
+never pushed, merged or released, and a pre-push hook in that checkout refuses
+it. This document holds no LAN code. It covers what the spike found and how to
+test it. File and line references are to Node main ddd5811 unless they say
+otherwise.
+
+## Part A: answers from reading the code
+
+### 1. Does iroh 1.4.1 have local-network (mDNS) address lookup?
+
+**Not in the `iroh` crate, and there is no Cargo feature for it.** iroh 1.4.1's
+features are `metrics`, `fast-apple-datapath`, `portmapper`, `tls-ring`,
+`tls-aws-lc-rs`, `platform-verifier`, `qlog`, `test-utils` and two `unstable-*`
+features (iroh-1.4.1 `Cargo.toml`). Its built-in lookups are `MemoryLookup`,
+`DnsAddressLookup` and `PkarrResolver`/`PkarrPublisher`
+(`src/address_lookup/{memory,dns,pkarr}.rs`). The module docs say mDNS was moved
+out to its own crate (iroh-1.4.1 `src/address_lookup.rs` lines 46 to 51):
+
+> mDNS-based and Mainline-DHT-based Address Lookup services live in separate
+> crates: `iroh-mdns-address-lookup` and `iroh-mainline-address-lookup`.
+
+**The smallest change is to add that crate.** `iroh-mdns-address-lookup` 0.6.1
+is by n0, licensed MIT OR Apache-2.0, and depends on `iroh = "1.0.0"` with
+`default-features = false`, so it works with our `=1.4.1` pin and
+`presets::Minimal`. It is built on `swarm-discovery` 0.6. On top of what Node
+already uses, it adds five crates: `iroh-mdns-address-lookup`,
+`swarm-discovery`, `acto`, `hickory-proto` and `smol_str` (from the spike's
+`Cargo.lock` diff). To use it:
+
+```rust
+let mdns = MdnsAddressLookup::builder().build(endpoint.id())?;
+endpoint.address_lookup()?.add(mdns.clone());
+```
+
+There is also `Builder::address_lookup(MdnsAddressLookupBuilder)` before
+binding. Neither `presets::Minimal` nor `default-features = false` gets in the
+way. Minimal only leaves out n0's DNS/pkarr lookup; it doesn't turn lookups off.
+
+**How it fits Node's dialling.** Node dials a `MeshAddr`, which is a device key,
+a relay URL and maybe direct addresses
+(`crates/mesh-transport/src/lib.rs` `MeshAddr::endpoint_addr`, used by
+`Node::connection` in `crates/mesh-transport/src/endpoint.rs`). When iroh has no
+selected path to a device, every connect starts an address lookup, even if the
+address already names a relay (iroh-1.4.1
+`src/socket/remote_map/remote_state.rs`,
+`handle_msg_resolve_remote` → `trigger_address_lookup`). So once mDNS is
+registered, any dial to a device on the same LAN also finds the device's LAN
+addresses. This holds even when the relay in its record can't be reached.
+Nothing else in Mesh has to change for that.
+
+**Spike result on this PC (Windows 11):** two `mesh-node seed` processes found
+each other by mDNS **0.7 s** after starting.
+
+**Findings for SPEC-lan and T11:**
+- By default mDNS advertises **every** address, including the public one. The
+  smoke test advertised `105.27.x.x` on the LAN. T11 should pass an
+  `addr_filter` that keeps only private and link-local addresses.
+- mDNS advertises the device key (iroh endpoint ID) to everyone on the LAN.
+  Anyone on the LAN can see that the device is there and follow it from day to
+  day. Inside an organisation that's expected, but SPEC-lan should say so.
+- In the spike, every endpoint that isn't relay-only advertises: the main node,
+  the throwaway seed-request node and link nodes. T11 should register mDNS on
+  the main node only.
+
+### 2. How are encryption pre-keys reached?
+
+**Only from a seed.** They are never taken from the peer directly.
+
+- A device's e2ee field is its signed bundle, a fallback key and a one-time key
+  reserved for that contact (`bundle [137] | fallback [32] | one-time [32]`).
+  The field rides inside the **address record** this device leaves on the seeds
+  for each contact (`crates/mesh-e2ee/src/session.rs` header and
+  `E2ee::record_field`; `crates/mesh-node/src/helper.rs` `publish_only`, which
+  calls `routing::publish`).
+- A contact's keys are fetched by reading their records from the seeds:
+  `crates/mesh-node/src/e2ee.rs` `fetch` → `routing::find`, which asks each seed
+  in turn (`crates/mesh-node/src/routing.rs` `find`/`find_counted`,
+  `seed::ADDR_GET`). They are learned in `helper.rs` `answered` →
+  `Back::Records` → `e2ee::learn`. A message that arrives before the keys waits
+  in `unopened` until the keys come.
+- No other path delivers a bundle. Presence, account sync and profiles ride the
+  device-to-device connection but carry no e2ee field. `record_field` has no
+  callers apart from `publish_only` and the tests.
+
+**With no seed reachable:**
+- **A seed on the LAN can serve them.** Point both devices at it (`--seed` or
+  `MESH_SEEDS`). Records, and the keys in them, are put and read there exactly
+  as on the internet, because the seed can't tell where it runs. This is what
+  the by-hand test checks.
+- **Two devices that have never met can't open an Olm session directly.** They
+  have no way to swap bundles. They also can't become friends, because friend
+  codes and requests live on seeds (see 3). LAN mode without a box would need a
+  direct bundle exchange, for example on the device-to-device connection after
+  a LAN pairing. That is a protocol change for T10 to decide.
+- **Friends with an existing session keep working without a seed.** The Olm
+  ratchet is kept on each device, and `routing::reach_known` dials the address
+  that last worked with no seed involved. With mDNS on, that dial finds the LAN
+  path even if the remembered relay is gone. A new session (a newly linked
+  device, a session that has to be started again) still needs the seed.
+
+### 3. Which other steps need a seed or the internet?
+
+| Step | Needs | Where in the code |
+|---|---|---|
+| Friend codes (pairing) | Seed: codes are held and looked up there | `crates/mesh-node/src/codes.rs` (SPEC-seed D7 to D10) |
+| Friend requests | Seed: requests wait there under the code's lookup ID | `crates/mesh-node/src/knocks.rs` (SPEC-social D1, D3, D6) |
+| Address records (reaching a contact by ID) | Seed, except for an open connection or the last address that worked | `routing.rs` `reach` → `reach_known`, then `find` |
+| Pre-keys / new Olm sessions | Seed (see 2) | `e2ee.rs` `fetch`, `helper.rs` `publish_only` |
+| Mail (messages to an offline device) | Seed with `--mail`; the holders are the first three seeds unless `--holder` is given | `crates/mesh-node/src/mail.rs`, `mailstore.rs` |
+| Device linking | Seed: device E leaves its link node's address there, keyed from the link code | `crates/mesh-node/src/link.rs` (L1 to L3) |
+| Finding your own other devices | Seed (records under the self pair) | `routing.rs` `own_devices`, called from `social.rs` |
+| Space joins and Space peers | Seed: peers who aren't connected are looked up by their records (S14). Once connected, the history after a join comes from a member (S10) | `crates/mesh-node/src/spaces.rs` |
+| Profiles | **Neither.** They ride the device-to-device connection; the files come over `blob` | `crates/mesh-node/src/profile.rs` |
+| Files | **Neither.** `blob` fetches from any connected device in the chat | `crates/mesh-node/src/files.rs` |
+| Calls | **Neither**, once connected. Control goes on the `call` service, voice and video as datagrams | `crates/mesh-node/src/calls.rs`, `media.rs` |
+| Publishing anything | A **home relay**: records are only published once one is connected | `helper.rs` `publish_only` ("Without a home relay there's nothing to say yet") and the `Back::Relay` watcher |
+| Relays | n0's public relays by default; `--relay` replaces them | `crates/mesh-node/src/main.rs` `default_relays` |
+| Aflos update check | Internet (GitHub API); fails offline as expected | Aflos `crates/aflos/src/update.rs` |
+| Discord and WhatsApp | Internet, of course | the integrations |
+
+Calls, files and profiles need no seed. Everything that *finds* someone or
+*starts* trust does need one: codes, requests, records, keys, linking and mail.
+So a LAN with no internet needs a seed on the LAN (the box, T12). mDNS alone is
+not enough. mDNS adds fast direct paths, and it keeps friends with an existing
+session working when the box is down.
+
+## What the spike changes (local branch `spike-lan`, Node)
+
+- `crates/mesh-transport/Cargo.toml`: `iroh-mdns-address-lookup = "=0.6.1"`
+  and `n0-future`.
+- `crates/mesh-transport/src/endpoint.rs`: `spike_mdns()` registers mDNS on
+  every endpoint that isn't relay-only and logs each discovery to stderr as
+  `spike-lan: <me> found <them> after N.Ns: [addresses]`.
+- `crates/mesh-node/src/main.rs`: `--relay` also takes plain `http://` to a
+  private or link-local LAN address, for `iroh-relay --dev` on the box (it used
+  to take only loopback). `MESH_RELAYS` (space-separated URLs) is read when
+  there's no `--relay`, the way `MESH_SEEDS` is for seeds, because Aflos starts
+  mesh-node with no flags.
+
+Plain http to the relay shows the LAN who talks to whom. What travels inside is
+still QUIC, encrypted end to end. T12 decides whether the box gets TLS.
+
+## Builds for the test (local only, not released)
+
+On Brendon's PC, in `C:\Users\BrendonVenter\Documents\aflos-spike-lan\`:
+
+| | Windows (`windows\`) | Linux x86-64 (`linux\`, glibc 2.41 or newer) |
+|---|---|---|
+| Aflos 0.7.0 (main a0c11dc, unchanged) | `aflos.exe` | `aflos` |
+| mesh-node, spike-lan 89fa805 | `mesh-node.exe` | `mesh-node` |
+| iroh-relay 1.4.1 (`--features server`) | `iroh-relay.exe` | `iroh-relay` |
+
+Aflos uses whichever `mesh-node` sits next to it, so copy the whole folder.
+**Don't install it**, and on every PC run it with `AFLOS_DATA` set to a test
+folder. That way it never touches a real identity, and it never runs the
+uninstaller, which wipes all Aflos data.
+
+## The by-hand test
+
+Three machines on one switch with **no uplink**. No router means no DHCP, so
+the addresses are set by hand.
+
+| Machine | Role | Address |
+|---|---|---|
+| BOX | iroh-relay and mesh-node seed | 192.168.50.1/24 |
+| PC-A | Aflos (spike mesh-node) | 192.168.50.11/24 |
+| PC-B | Aflos (spike mesh-node) | 192.168.50.12/24 |
+
+### 0. Before you unplug (with internet)
+
+1. Copy `linux\` (or `windows\`) to each machine, to match its OS.
+2. On BOX (Linux), run the seed once to fix its key and get its ticket. Use the
+   same flags as in step 2. The key stays in `--data`, so the ticket stays the
+   same:
+   ```sh
+   ./mesh-node seed --data ~/spike-seed --relay http://192.168.50.1:3340 \
+     --port 7777 --public 192.168.50.1:7777 --mail 2>&1 | tee seed.log
+   ```
+   Wait for the line `mesh-node seed: ticket mesh://node/…`, then stop it with
+   Ctrl+C. Save that ticket (everything from `mesh://` on) as `ticket.txt` and
+   copy it into the Aflos folder on PC-A and PC-B.
+3. Turn off Wi-Fi and Tailscale on all three, so that the switch is the only
+   network.
+
+### 1. The network
+
+Plug all three into the switch; the switch has no uplink.
+
+Windows (admin PowerShell; use your adapter's name from `Get-NetAdapter`):
+```powershell
+New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.50.11 -PrefixLength 24
+Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
+```
+The second line matters: on a "Public" network, Windows Firewall blocks mDNS
+and incoming UDP. When Windows asks about `aflos.exe` or `mesh-node.exe`,
+allow them on **Private** networks.
+To undo: `Remove-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.50.11`,
+then `Set-NetIPInterface -InterfaceAlias "Ethernet" -Dhcp Enabled`.
+
+Linux (NetworkManager; use your interface's name from `nmcli dev`):
+```sh
+sudo nmcli con add type ethernet ifname enp3s0 con-name spike \
+  ipv4.method manual ipv4.addresses 192.168.50.12/24 ipv6.method link-local
+sudo nmcli con up spike
+```
+To undo: `sudo nmcli con delete spike`.
+If firewalld or ufw is on, open 5353/udp (mDNS) and UDP in general for Aflos.
+On BOX, also open 3340/tcp and 7777/udp. The simplest way is to turn the
+firewall off for the length of the test. If you do, note it in the results.
+
+Check: from each machine, ping the other two.
+
+### 2. BOX: relay and seed
+
+In two terminals, in the copied folder:
+```sh
+./iroh-relay --dev
+./mesh-node seed --data ~/spike-seed --relay http://192.168.50.1:3340 \
+  --port 7777 --public 192.168.50.1:7777 --mail
+```
+The seed must print the same ticket as in step 0. (A Windows BOX works too:
+use `.\iroh-relay.exe --dev` and `.\mesh-node.exe seed --data
+$env:USERPROFILE\spike-seed …` with the same flags.)
+
+### 3. PC-A and PC-B: start Aflos
+
+Windows (PowerShell, in the Aflos folder):
+```powershell
+$env:AFLOS_DATA  = "$env:USERPROFILE\aflos-spike"
+$env:MESH_RELAYS = "http://192.168.50.1:3340"
+$env:MESH_SEEDS  = (Get-Content .\ticket.txt -Raw).Trim()
+Start-Process .\aflos.exe -RedirectStandardError .\stderr.log
+```
+Linux:
+```sh
+AFLOS_DATA=~/aflos-spike MESH_RELAYS=http://192.168.50.1:3340 \
+  MESH_SEEDS="$(cat ticket.txt)" ./aflos 2> stderr.log
+```
+On each PC, create a **new** identity (a new username and password). Don't
+restore a real one.
+
+### 4. What to check
+
+**a. Discovery in under 5 s.**
+- Start A and unlock it. Then start B and, holding a stopwatch, unlock it.
+- In B's log (`Select-String spike-lan stderr.log` or `grep spike-lan stderr.log`),
+  check the `found … after N.Ns` lines. The time counts from when each node
+  started, which is about when you unlocked. Lines for the seed's key (the
+  first 10 hex characters after `mesh://node/` in the ticket) don't count.
+  Pass if A's node is found with N under 5.
+
+**b. Friends, and a new Olm session.**
+- On A: Add friend → Make a code. On B: Add friend, then enter A's code. Accept
+  on A.
+- Send the first message from A to B. A new friendship always starts a new Olm
+  session, using B's keys from the box's seed. Pass if the message arrives and
+  opens on B, and B's reply opens on A. Note any "can't open" or waiting state,
+  and how long the first message took.
+
+**c. A message, and the path.**
+- Send a few messages both ways. The chat header shows **Direct** or
+  **Relayed**. Expect Direct, through mDNS or the seed's address. Note which
+  one you see.
+- Stopwatch: quit B, start it again, unlock it, and time how long until B
+  shows as online on A. This is end-to-end "discovery", including Mesh's own
+  dial timing.
+
+**d. A file.** Send B a file of about 20 MB ("Attach a file"). Pass if B
+downloads it and it opens. Note how long it took.
+
+**e. A call.** Call B from A. Pass if both hear each other, and the call bar
+says Direct. If the PCs have cameras, try video too.
+
+**f. With the box down (mDNS only).** Stop the relay and the seed on BOX with
+Ctrl+C. Quit and restart Aflos on A and B, and unlock both. Then try c, d and
+e again. They're friends with a session already, so `reach_known` should find
+each other's LAN address through mDNS. One risk: some work waits for a home
+relay (`Back::Relay`). Note anything that doesn't work.
+
+**g. Mail (optional).** With the box up again, quit B. Send B two messages
+from A, then start B. Pass if they arrive, through the seed's mailbox.
+
+**h. Anything else that broke** or tried to reach the internet. Collect
+`stderr.log` from both PCs and `seed.log` from BOX.
+
+## Results (fill in)
+
+Date:
+Machines and OS (BOX / PC-A / PC-B):
+Firewall changes made:
+
+| Check | Pass / fail | Numbers and notes |
+|---|---|---|
+| a. Discovery under 5 s (`found … after N.Ns`) | | |
+| b. Friend request through the LAN seed | | |
+| b. New Olm session, first message opens both ways | | |
+| c. Messages both ways; path shown (Direct / Relayed) | | |
+| c. B back online on A after restart (seconds) | | |
+| d. File, about 20 MB (seconds) | | |
+| e. Call, audio both ways; path shown | | |
+| e. Video (optional) | | |
+| f. Box down: messages | | |
+| f. Box down: file | | |
+| f. Box down: call | | |
+| g. Mail to an offline device (optional) | | |
+| h. Anything that needed the internet | | |
+
+Other notes:
