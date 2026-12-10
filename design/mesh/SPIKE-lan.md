@@ -456,28 +456,61 @@ Other notes:
    Licence (R6): this change and the rotation fix below are **generic AGPL
    changes in Node**, not LAN code. mDNS and LAN mode stay in the Business
    crate. The details:
-   - **The direct key already stays the same across restarts.**
-     `DirectCert::issue` (`mesh-identity/src/direct.rs`) derives it from the
-     device key and `issued_at`, which is kept in the `direct-issued` file
-     beside the identity (`helper.rs` `direct_issued`). It changes only on
-     rotation (P4).
+   - **The direct key stays the same across restarts, until it's 7 days
+     old.** `DirectCert::issue` (`mesh-identity/src/direct.rs`) derives it
+     from the device key and `issued_at`, which is kept in the
+     `direct-issued` file beside the identity. But `direct_issued` in
+     `helper.rs` drops a time that's 7 or more days old and makes a new key
+     at startup. That new key has never been told to a friend.
    - **Keep friends' keys in the keystore, encrypted** like the rest of the
      identity. Today they live only in memory (`nodes.rs` `Nodes::learn`,
-     `directs`). Load them at unlock.
+     the `directs` map). Each saved entry needs the friend's direct key and
+     cert, **and the direct node's relay URL** from the same `direct` frame.
+     `Known` holds a `MeshAddr`, and `MeshAddr::from_parts` won't build one
+     without a relay. At unlock, load only entries for **current friends and
+     your own devices**: filter the loaded keys the way
+     `Nodes::forget_all_but` does today.
    - **Delete a friend's saved key on unfriend or block**, along with the
-     in-memory copy (`Nodes::forget_all_but`).
-   - **The rotation fix.** `rotate_direct` writes the new time to
-     `direct-issued` *before* the new node has found a relay. With no relay,
-     the new node gives up and the old key carries on, but the next restart
-     reads the file and switches to a key no friend was told, so every saved
-     key goes stale. Write the file only once the new key is live
-     (`direct_started`). With that, a rotation waits for a relay, and saved
-     keys stay valid through an outage. In Personal today the bug heals
-     itself through the relay; on a LAN it wouldn't.
-   - **Dialling a friend mustn't need a home relay.** Some paths refuse
-     without one: the `online` checks at `helper.rs:909` and `:1003`, and
-     `known_last`, which needs a relay URL. T11 traces the whole send path
-     (DMs, files, calls).
+     copy in memory (`forget_all_but`).
+   - **The rotation fix.** A replacement key must be live before the old one
+     is given up, in three places:
+     - **At startup**, `direct_issued` keeps using the saved key whatever its
+       age. Only a missing or unreadable `direct-issued` makes a new key at
+       startup (a first start, or a lost file).
+     - **When rotating**, `rotate_direct` writes the new time to
+       `direct-issued` only in `direct_started`, once the new node is live and
+       friends have been told. Today it writes the file *before* the new node
+       finds a relay.
+     - **A failed rotation isn't dropped.** Today, when the new node finds no
+       relay, `rotate_direct` closes it and forgets the rotation. A 7-day
+       rotation is tried again by `rotate_if_old` every 30 minutes, but one
+       for unfriend or block is never tried again. Instead, keep a "rotation
+       pending" marker on disk, beside `direct-issued`, and clear it in
+       `direct_started`. On `Back::Relay` (a relay reached, including the
+       first after a start), and so also after a restart, retry if the marker
+       is set.
+
+     The result: during an outage the current key carries on, friends' saved
+     keys stay valid, and the rotation happens as soon as a relay is back. In
+     Personal the current bug heals itself through the relay. On a LAN it
+     wouldn't.
+   - **So a direct key can outlive P4's 7 days** for as long as no relay is
+     reachable: on a LAN with the box's relay down, possibly for days.
+     SPEC-lan must accept that, as the price of friends finding each other
+     during an outage.
+   - **Dialling a friend with no home relay needs work beyond the saved
+     keys.** T11 traces the send path for DMs, files and calls. What's known
+     so far:
+     - The `online` checks at `helper.rs:909` and `:1003` only gate the
+       `netPingId` and `netPing` commands. They're not on the message path,
+       though they made the spike's reach check fail.
+     - `Nodes::pick` only uses the direct node once it already has a
+       connection. On the first attempt to a device it starts a direct dial
+       in the background, and sends that attempt over the relay node. With
+       no relay, that first send fails. Only a later retry finds the direct
+       connection, if one was made. T11 should wait briefly for the direct
+       dial when no relay is up, or retry at once when it connects.
+     - `known_last` needs a relay URL.
    - P3 still holds: a friend's device keeping the key doesn't widen who
      knows it, and the threat model already trusts friends' devices. P5
      still holds while a rotation waits: the direct endpoint refuses
@@ -485,12 +518,15 @@ Other notes:
 
 5. **Gap: an unfriended or blocked person can still recognise the old key
    while a rotation waits.** With the rotation fix, a rotation after unfriend
-   or block (P4, P5) waits until a relay is up. Until then the old direct key
-   stays in use, and mDNS keeps advertising it on the LAN. Someone who was
-   unfriended or blocked can't connect (they're refused in the handshake),
-   but they can still see that the device is present on the LAN and recognise
-   it. SPEC-lan must either accept that or say how to prevent it, for example
-   by pausing mDNS advertising while a rotation is pending.
+   or block (P4, P5) stays pending until a relay is up, across restarts if
+   need be. Until then the old direct key stays in use, and mDNS keeps
+   advertising it on the LAN. Someone unfriended or blocked can't connect
+   (they're refused in the handshake), but they can still see that the
+   device is present on the LAN and recognise it, for as long as the outage
+   lasts. SPEC-lan must either accept that or say how to prevent it, for
+   example by pausing mDNS advertising while a rotation is pending. Pausing
+   would also cut off the remaining friends on the LAN until the relay is
+   back.
 
 6. **The spec doesn't match the code on P3 and P4.** SPEC-connection-privacy
    says the direct key travels in friends' encrypted address records (P3),
