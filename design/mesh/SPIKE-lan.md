@@ -175,6 +175,8 @@ the addresses are set by hand.
 ### 0. Before you unplug (with internet)
 
 1. Copy `linux\` (or `windows\`) to each machine, to match its OS.
+   On Linux, run `chmod +x aflos mesh-node iroh-relay` (copying through
+   Windows drops the executable bit).
 2. On BOX (Linux), run the seed once to fix its key and get its ticket. Use the
    same flags as in step 2. The key stays in `--data`, so the ticket stays the
    same:
