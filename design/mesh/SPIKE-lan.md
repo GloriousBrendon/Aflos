@@ -1,6 +1,7 @@
 # SPIKE-lan: two devices and a relay with the WAN unplugged (T9)
 
-**Status:** reading done; the by-hand test is still to run.
+**Status:** reading done; automated test run in Docker on 2026-12-10 (see
+*Results*). The checks that need real machines stay for the T41 dry run.
 **Task:** T9 in `design/TODO-1.0.md`, the first step towards LAN mode (T10 to T13).
 
 LAN mode is commercial (R6). The spike's code lives only on a **local** Node
@@ -57,16 +58,8 @@ Nothing else in Mesh has to change for that.
 **Spike result on this PC (Windows 11):** two `mesh-node seed` processes found
 each other by mDNS **0.7 s** after starting.
 
-**Findings for SPEC-lan and T11:**
-- By default mDNS advertises **every** address, including the public one. The
-  smoke test advertised `105.27.x.x` on the LAN. T11 should pass an
-  `addr_filter` that keeps only private and link-local addresses.
-- mDNS advertises the device key (iroh endpoint ID) to everyone on the LAN.
-  Anyone on the LAN can see that the device is there and follow it from day to
-  day. Inside an organisation that's expected, but SPEC-lan should say so.
-- In the spike, every endpoint that isn't relay-only advertises: the main node,
-  the throwaway seed-request node and link nodes. T11 should register mDNS on
-  the main node only.
+The smoke test also turned up three problems with how mDNS advertises. They
+are listed under *Inputs for T10 and T11*, at the end.
 
 ### 2. How are encryption pre-keys reached?
 
@@ -98,11 +91,18 @@ each other by mDNS **0.7 s** after starting.
   codes and requests live on seeds (see 3). LAN mode without a box would need a
   direct bundle exchange, for example on the device-to-device connection after
   a LAN pairing. That is a protocol change for T10 to decide.
-- **Friends with an existing session keep working without a seed.** The Olm
-  ratchet is kept on each device, and `routing::reach_known` dials the address
-  that last worked with no seed involved. With mDNS on, that dial finds the LAN
-  path even if the remembered relay is gone. A new session (a newly linked
-  device, a session that has to be started again) still needs the seed.
+- **Friends with an existing session keep working without a seed, but only
+  while the box's relay is up.** The Olm ratchet is kept on each device, and
+  `routing::reach_known` dials the address that last worked with no seed
+  involved. The test confirmed this with the seed stopped and the relay up. It
+  also showed the reading was wrong about the relay: **with the relay down
+  too, friends who restart can't reach each other, even though mDNS finds
+  them.** The device-key node is relay-only and isn't on mDNS. The direct key,
+  the one node mDNS advertises, is learned only over a live connection (the
+  `direct` service) and kept only in memory (`nodes.rs` `Nodes::learn`,
+  `directs`). See *Results* and *Inputs for T10 and T11*. A new session (a
+  newly linked device, a session that has to be started again) still needs the
+  seed.
 
 ### 3. Which other steps need a seed or the internet?
 
@@ -127,8 +127,8 @@ each other by mDNS **0.7 s** after starting.
 Calls, files and profiles need no seed. Everything that *finds* someone or
 *starts* trust does need one: codes, requests, records, keys, linking and mail.
 So a LAN with no internet needs a seed on the LAN (the box, T12). mDNS alone is
-not enough. mDNS adds fast direct paths, and it keeps friends with an existing
-session working when the box is down.
+not enough. mDNS adds fast direct paths. As things stand, it does **not** keep
+friends working when the whole box is down (see *Results*).
 
 ## What the spike changes (local branch `spike-lan`, Node)
 
@@ -284,6 +284,9 @@ Ctrl+C. Quit and restart Aflos on A and B, and unlock both. Then try c, d and
 e again. They're friends with a session already, so `reach_known` should find
 each other's LAN address through mDNS. One risk: some work waits for a home
 relay (`Back::Relay`). Note anything that doesn't work.
+The automated run says this step **fails** as the code stands: after a
+restart with no relay, the friends never connect (see *Results*). Run it
+anyway, to confirm on real machines.
 
 **g. Mail (optional).** With the box up again, quit B. Send B two messages
 from A, then start B. Pass if they arrive, through the seed's mailbox.
@@ -291,7 +294,116 @@ from A, then start B. Pass if they arrive, through the seed's mailbox.
 **h. Anything else that broke** or tried to reach the internet. Collect
 `stderr.log` from both PCs and `seed.log` from BOX.
 
-## Results (fill in)
+## Results
+
+### Automated run in Docker (2026-12-10, on Brendon's Windows 11 PC)
+
+The test script is `spike/lan/lan_spike.py` on the local Node branch
+`spike-lan` (never pushed). It uses the Linux builds above and drives the
+headless helpers through their stdio protocol, as Aflos and the Node tests do.
+The three hosts are BOX (`iroh-relay --dev` and `mesh-node seed` on
+192.168.50.10) and helpers A and B, given the box through `MESH_SEEDS` and
+`MESH_RELAYS`. Each helper has its own data folder and a new identity. It ran
+two ways:
+
+- **docker:** three containers on a `docker network create --internal`
+  network.
+- **netns:** one privileged container with `--network none`, holding a plain
+  Linux bridge and three network namespaces.
+
+**Preflight.**
+- No internet in either mode: an outbound request failed from every host
+  (DNS fails, and there is no route).
+- **mDNS multicast doesn't work on Docker Desktop's network.** A test packet to
+  224.0.0.251 never reached B, even with a `224.0.0.0/4` route added. The
+  bridge has IGMP snooping on and no querier, and the internal network's
+  isolation rules drop multicast. An ordinary (not `--internal`) Docker network
+  did pass it, but that one has internet. So mDNS was tested in netns mode,
+  where multicast works once there's a `224.0.0.0/4` route. With no default
+  route and no multicast route (a switch with no router), Linux can't send
+  multicast at all (`Network is unreachable`). T11 has to cover that case, or
+  T12's box has to hand out a route.
+
+The call check uses synthetic audio. Each helper's microphone is a tone
+(`--tone 440` on A, `--tone 660` on B) and its speakers go to a file
+(`--heard`). It passes if each side hears the other's tone and not its own.
+The numbers in the table are the tone strengths heard (0 to 1).
+
+| Check | docker | netns | Notes |
+|---|---|---|---|
+| No internet from any host | pass | pass | |
+| mDNS multicast reaches B | **fail** | pass, with a 224/4 route | Docker drops it; see above |
+| **Box up** | | | |
+| A and B online through the box's relay | pass, 0.4 to 0.7 s | pass, 0.5 to 0.6 s | after the identity was made |
+| a. Discovery: B finds A by mDNS under 5 s | **fail** (no multicast) | **pass, 1.2 s** | B also found the box's seed at 0.5 s |
+| b. Friends through the box (by ID, both ways) | pass, 0.3 s | pass, 0.3 s | friend codes weren't tried; the request goes through the seed the same way |
+| A's records, with its e2ee keys, on the box's seed | pass | pass | |
+| b. First message, a new Olm session with keys from the seed | pass, 0.1 s | pass, 0.2 s | two new identities |
+| c. Messages both ways, twice | pass, 0.1 s | pass, 0.1 to 0.2 s | |
+| d. File, 5 MB, same SHA-256 | pass, 0.4 s | pass, 0.5 s | |
+| e. Call with tones: each hears the other | pass, direct (0.81 / 0.53) | pass, direct (0.55 / 0.61) | |
+| **Seed down, relay up** (helpers restarted) | | | |
+| A reaches B by ID | pass, 11.1 s, direct | pass, 11.1 s, direct | through the last address that worked |
+| Messages both ways | pass, 0.1 s | pass, 0.1 s | |
+| File, 5 MB | pass, 0.4 s | pass, 0.5 s | |
+| Call with tones | pass, direct | pass, direct | |
+| New person C can't befriend A | confirmed | confirmed | as Part A says |
+| **Box down, relay and seed** (helpers restarted) | | | |
+| Helpers online | no ("connecting") | no ("connecting") | no home relay |
+| a. Discovery by mDNS | fail (no multicast) | **pass, 0.5 s** | |
+| A reaches B by ID | **fail** | **fail** | `netPingId`: "not connected to a relay yet" |
+| f. Messages both ways | **fail** | **fail** | nothing after 60 s |
+| f. File | **fail** | **fail** | B was never told of it |
+| f. Call | **fail** | **fail** | it never rang |
+| New identity C can be made | pass | pass | |
+| C can't befriend A or start an Olm session | confirmed | confirmed | `dmSend`: not-a-friend |
+| **Box down, contacts dialled every 2 s** (`--record-ttl 8`) | | | |
+| A connected to B | **fail** | **fail** | mDNS found A in 0.5 s (netns), and still no path after 60 s |
+| Messages, file, call | **fail** | **fail** | |
+
+Both runs' output (`results.json`, each process's stderr) is in
+`spike/lan/out/` on the spike branch's checkout. It's in `.gitignore`.
+
+**What this shows.**
+- The box serves everything Part A says needs a seed, on a LAN with no
+  internet. New identities become friends through it, open a new Olm session
+  with the keys from its seed, and send messages, a file and a call. All of
+  this worked even with no mDNS (docker mode).
+- With only the seed down, friends with a session keep working: messages, a
+  file and a call, all direct. New friendships fail, as Part A says.
+- **With the relay down as well, friends who restart can't reach each other,
+  even though mDNS finds them in under a second.** Part A got this wrong. The
+  cause:
+  - The device key's node is relay-only by design (SPEC-connection-privacy
+    P3), so it doesn't register mDNS and never goes direct.
+  - The direct key is the only key mDNS advertises. A friend learns it only
+    over a live connection, through the `direct` service, and keeps it only in
+    memory (`crates/mesh-node/src/nodes.rs` `Nodes::learn`, the `directs`
+    map). After a restart, a friend's direct key is unknown until a relay is
+    back.
+  - Dialling contacts faster doesn't help (the `--record-ttl 8` run).
+  - What wasn't tested: the box going down while both are still running and
+    already connected direct. That connection probably carries on.
+- Docker Desktop's network can't test mDNS. Network namespaces can.
+
+### What still needs real machines (the T41 dry run)
+
+- Wi-Fi, which often filters or rate-limits multicast. Also client isolation on
+  access points, and real switches.
+- Windows Firewall: the Public and Private network profiles, and the first-run
+  prompt for `aflos.exe` and `mesh-node.exe`.
+- mDNS on Windows and on Linux with NetworkManager and systemd-resolved or
+  Avahi holding 5353. Only the Windows smoke test (0.7 s) and the netns run
+  covered it.
+- A LAN with no router and no multicast route (see *Preflight*).
+- Real audio and video calls, with microphones, speakers and cameras.
+- The Aflos UI itself: what the chat header and call bar show, and how long
+  until a restarted friend shows online.
+- Friend codes in the UI. Mail to an offline device through the box's seed
+  (check g).
+- A 20 MB file. The run used 5 MB.
+
+### Results on real machines (fill in at the T41 dry run)
 
 Date:
 Machines and OS (BOX / PC-A / PC-B):
@@ -314,3 +426,28 @@ Firewall changes made:
 | h. Anything that needed the internet | | |
 
 Other notes:
+
+## Inputs for T10 and T11
+
+1. **Advertise only private addresses.** By default mDNS advertises every
+   address, including the public one: the Windows smoke test advertised
+   `105.27.x.x` on the LAN. T11 should pass an `addr_filter` that keeps only
+   private and link-local addresses.
+2. **The device key is visible on the LAN.** mDNS advertises the endpoint ID
+   to everyone on the LAN. Anyone there can see that the device is present and
+   follow it from day to day. Inside an organisation that's expected, but
+   SPEC-lan has to say so, and T10 decides which key is advertised. Today it's
+   the direct key, which P3 means for friends only.
+3. **Only the main node advertises.** In the spike, every endpoint that isn't
+   relay-only advertises: the main node, the throwaway seed-request node and
+   link nodes. T11 should register mDNS on the main node only.
+4. **Friends must find each other with the relay down (from the automated
+   run).** With the box's relay down, friends who restart never connect, even
+   though mDNS finds them. The direct key isn't known until a relay is up (see
+   *Results*). T10 has to choose a fix, for example:
+   - keep friends' direct keys on disk, and accept that they go stale on
+     rotation (P4);
+   - advertise on the LAN a lookup that only friends can resolve;
+   - have the relay node do mDNS in LAN mode only.
+
+   Each one changes what P3 promises, so it belongs in SPEC-lan.
